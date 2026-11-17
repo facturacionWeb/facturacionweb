@@ -127,6 +127,22 @@
         .table-wrap {
             overflow-x: auto;
         }
+        .client-search {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) auto;
+            align-items: end;
+            gap: 14px;
+            margin: 12px 0 16px;
+        }
+        .client-search .field {
+            margin: 0;
+        }
+        .client-search-status {
+            color: #667085;
+            font-size: 14px;
+            white-space: nowrap;
+            padding-bottom: 11px;
+        }
         table {
             width: 100%;
             border-collapse: collapse;
@@ -161,10 +177,14 @@
             body {
                 padding: 14px;
             }
-            .page-header, .form-grid, .credit-row {
+            .page-header, .form-grid, .credit-row, .client-search {
                 display: block;
             }
             .field, .toggle-field {
+                margin-bottom: 14px;
+            }
+            .client-search-status {
+                padding-bottom: 0;
                 margin-bottom: 14px;
             }
             .actions button {
@@ -259,6 +279,13 @@
         <!-- Table to display clients -->
         <section class="card">
             <h2>Clientes Existentes</h2>
+            <div class="client-search">
+                <div class="field">
+                    <label for="clientSearch">Buscar cliente</label>
+                    <input type="search" id="clientSearch" placeholder="Escriba el nombre del cliente o de la tienda" autocomplete="off" />
+                </div>
+                <div id="clientSearchStatus" class="client-search-status" role="status" aria-live="polite"></div>
+            </div>
             <div class="table-wrap">
                 <table>
                     <thead>
@@ -287,6 +314,7 @@
 
         // Variable global para almacenar el ID del cliente que se está editando
         let idClienteActual = null;
+        let clientesCargados = [];
 
         function escapeHtml(value) {
             return String(value ?? '')
@@ -366,19 +394,28 @@
             }
         }
 
-        // Function to load clients
-        function loadClients() {
-            db.collection("clientes").get().then((querySnapshot) => {
-                const clientTable = document.getElementById('clientTable');
-                clientTable.innerHTML = '';
-                querySnapshot.forEach((doc) => {
-                    const client = doc.data();
+        function normalizeSearchText(value) {
+            return String(value || '')
+                .normalize('NFD')
+                .replace(/[\u0300-\u036f]/g, '')
+                .toLocaleUpperCase('es');
+        }
+
+        function renderClients(clients) {
+            const clientTable = document.getElementById('clientTable');
+            const status = document.getElementById('clientSearchStatus');
+            clientTable.innerHTML = '';
+
+            if (!clients.length) {
+                clientTable.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:18px;">No se encontraron clientes con ese nombre.</td></tr>';
+            } else {
+                clients.forEach(({ id, data: client }) => {
                     const esCredito = !!client.clienteCredito;
                     const creditoLabel = esCredito
                         ? '<span class="status-pill status-credit">Crédito</span>'
                         : '<span class="status-pill status-cash">Contado</span>';
                     const row = `<tr>
-                                    <td><a href="invoices.html?clientId=${doc.id}">${escapeHtml(doc.id || 'N/A')}</a></td>
+                                    <td><a href="invoices.html?clientId=${encodeURIComponent(id)}">${escapeHtml(id || 'N/A')}</a></td>
                                     <td>${escapeHtml(client.nombreCliente || 'N/A')}</td>
                                     <td>${escapeHtml(client.nombreTienda || 'N/A')}</td>
                                     <td>${escapeHtml(client.direccion || 'N/A')}</td>
@@ -386,14 +423,40 @@
                                     <td>${creditoLabel}</td>
                                     <td>${esCredito ? `${Number(client.diasCredito || 0)} días` : 'N/A'}</td>
                                     <td>
-                                        <button onclick="editClient('${doc.id}')">Editar</button>
-                                        <button class="danger" onclick="deleteClient('${doc.id}')">Eliminar</button>
+                                        <button onclick="editClient('${id}')">Editar</button>
+                                        <button class="danger" onclick="deleteClient('${id}')">Eliminar</button>
                                     </td>
                                  </tr>`;
-                    clientTable.innerHTML += row;
+                    clientTable.insertAdjacentHTML('beforeend', row);
                 });
+            }
+
+            status.textContent = `Mostrando ${clients.length} de ${clientesCargados.length} clientes`;
+        }
+
+        function filterClients() {
+            const query = normalizeSearchText(document.getElementById('clientSearch').value.trim());
+            if (!query) {
+                renderClients(clientesCargados);
+                return;
+            }
+            const terms = query.split(/\s+/).filter(Boolean);
+            const results = clientesCargados.filter(({ data: client }) => {
+                const searchable = normalizeSearchText(`${client.nombreCliente || ''} ${client.nombreTienda || ''}`);
+                return terms.every(term => searchable.includes(term));
+            });
+            renderClients(results);
+        }
+
+        // Los clientes se consultan una vez y la búsqueda posterior se realiza en memoria.
+        function loadClients() {
+            db.collection("clientes").get().then((querySnapshot) => {
+                clientesCargados = querySnapshot.docs.map(doc => ({ id: doc.id, data: doc.data() }));
+                filterClients();
             }).catch((error) => {
                 console.error("Error al cargar los clientes: ", error);
+                document.getElementById('clientTable').innerHTML = '<tr><td colspan="8" style="text-align:center;padding:18px;">No se pudieron cargar los clientes.</td></tr>';
+                document.getElementById('clientSearchStatus').textContent = '';
             });
         }
 
@@ -442,6 +505,7 @@
             }*/
             
             toggleCreditDays();
+            document.getElementById('clientSearch').addEventListener('input', filterClients);
             loadClients();
             
         };

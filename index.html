@@ -126,6 +126,10 @@
     <button data-page="proveedores" onclick="goTo('proveedores.html')">🏢 Proveedores</button>
     <button data-page="articulos" onclick="goTo('articulos.html')">📦 Artículos</button>
     <button data-page="facturas" onclick="goTo('facturas.html')">🧾 Facturar</button>
+    <button data-page="tasascambio" onclick="goTo('tasascambio.html')">💱 Tasas de cambio</button>
+    <button data-page="autorizacionescredito" onclick="goTo('autorizacionescredito.html')">Autorizaciones de crédito</button>
+    <button data-page="autorizacionesanulacion" onclick="goTo('autorizacionesanulacion.html')">Autorizaciones de anulación</button>
+    <button data-page="autorizacionesdescuentos" onclick="goTo('autorizacionesdescuentos.html')">Autorizaciones de descuentos</button>
     <button data-page="abonar" onclick="goTo('abonar.html')">💰 Abonar</button>
     <button data-page="notascredito" onclick="goTo('notascredito.html')">📝 Notas de Crédito</button>
     <button data-page="cargamasivaimei" onclick="goTo('cargamasivaimei.html')">📲 Carga IMEI</button>
@@ -141,9 +145,25 @@
   <script>
     const db = firebase.firestore();
 
-    window.onload = () => {
+    window.onload = async () => {
       const current = JSON.parse(sessionStorage.getItem('currentUser') || 'null');
-      if (current) showPanel();
+      if (!current) return;
+      try {
+        const snap = await db.collection('users').doc(current.username).get({source:'server'});
+        if (snap.exists) {
+          const data = snap.data();
+          const rawLoc = data.userLocation ?? current.userLocation ?? 'TODOS';
+          sessionStorage.setItem('currentUser', JSON.stringify({
+            username: current.username,
+            fullName: data.fullName || '',
+            allowedPages: data.allowedPages || [],
+            userLocation: typeof rawLoc === 'string' ? rawLoc.toUpperCase() : String(rawLoc)
+          }));
+        }
+      } catch (error) {
+        console.warn('No se pudieron actualizar los permisos; se usará la sesión actual.', error);
+      }
+      showPanel();
     };
 
     function login(){
@@ -184,21 +204,21 @@
       userInfo.textContent = `${current.fullName || '(Sin nombre)'} (${current.username})`;
 
       // 👉 Insertar botón "Cuadrar Ruta" a la par del nombre
-      const btnCR = document.createElement('button');
-      btnCR.id = 'btnCuadrarRuta';
-      btnCR.className = 'btn-inline';
-      btnCR.type = 'button';
-      btnCR.textContent = 'Cuadrar Ruta';
-      btnCR.onclick = openCuadrarRutaModal;
-      document.getElementById('userInfo').appendChild(btnCR);
+      if (!document.getElementById('btnCuadrarRuta')) {
+        const btnCR = document.createElement('button');
+        btnCR.id = 'btnCuadrarRuta';
+        btnCR.className = 'btn-inline';
+        btnCR.type = 'button';
+        btnCR.textContent = 'Cuadrar Ruta';
+        btnCR.onclick = openCuadrarRutaModal;
+        document.getElementById('userInfo').appendChild(btnCR);
+      }
 
       // Ocultar botones no autorizados
       const allowed = current.allowedPages || [];
       document.querySelectorAll('#adminPanel button[data-page]').forEach(btn=>{
         const key = btn.getAttribute('data-page');
-        if(!allowed.includes(key)){
-          btn.style.display='none';
-        }
+        btn.style.display = allowed.includes(key) ? '' : 'none';
       });
     }
 

@@ -12,9 +12,13 @@
   <script src="https://facturacionweb.github.io/facturacionweb/firebase-config.js"></script>
 
   <!-- jQuery + Select2 -->
+  <script src="./credit-policy.js"></script>
+  <script src="./exchange-rate-policy.js"></script>
+  <script src="./exchange-rate-display.js"></script>
   <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
   <link href="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/css/select2.min.css" rel="stylesheet"/>
   <script src="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
 
   <style>
   /* ====== ESTILOS BASE ====== */
@@ -53,11 +57,21 @@
     #reportSection{position:absolute;left:0;top:0;width:100%}
   }
 
-  #clientInfo > p:nth-child(6){
-    font-size: 2em;
-    color: red;
-    background: cyan;
+  .debt-total{
+    font-size:1.35em;
+    color:#b42318;
+    background:#fff4da;
+    border:1px solid #f2cc70;
+    padding:10px 12px;
+    border-radius:6px;
   }
+  .report-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:18px}
+  .report-actions button{width:auto;flex:1 1 220px}
+  .statement-options{display:flex;align-items:center;gap:10px;margin:12px 0;padding:10px 12px;background:#eef5ff;border:1px solid #b8d2f0;border-radius:6px}
+  .statement-options label{display:flex;align-items:center;gap:8px;width:auto;margin:0;padding:0;cursor:pointer}
+  .statement-options input{width:auto;margin:0}
+  .sharing-statement .report-actions{display:none!important}
+  .currency-pair{white-space:nowrap;line-height:1.5}
 
    @media print {
     /* Oculta todo menos el reporte */
@@ -83,6 +97,7 @@
       background-color: transparent !important;
       color: black !important;
     }
+    .report-actions{display:none!important}
   }
 
   </style>
@@ -94,6 +109,12 @@
     <label for="clientSelect">Selecciona Cliente:</label>
     <select id="clientSelect"></select>
     <button id="generateReportBtn">Generar Reporte 💥</button>
+    <div class="statement-options">
+      <label for="showPaidInvoices">
+        <input id="showPaidInvoices" type="checkbox" checked>
+        Mostrar facturas pagadas
+      </label>
+    </div>
 
     <!-- ====== SECCIÓN REPORTE ====== -->
     <div id="reportSection" style="display:none;margin-top:20px">
@@ -105,20 +126,25 @@
         <p><strong>Nombre de la Tienda:</strong> <span id="storeName"></span></p>
         <p><strong>Dirección:</strong> <span id="clientAddress"></span></p>
         <p><strong>Teléfono:</strong> <span id="clientPhone"></span></p>
-        <p><strong>Deuda Total:</strong> C$<span id="totalDebt">0.00</span></p>
+        <p class="debt-total"><strong>Deuda Total:</strong><br>
+          <span id="totalDebtUsd">$0.00</span><br>
+          <span id="totalDebtCordobas">C$0.00</span>
+        </p>
       </div>
 
       <h3>Detalle del Estado de Cuenta</h3>
       <table id="reportTable">
         <thead>
           <tr>
-            <th>No Factura</th><th>Moneda</th><th>Vendedor</th>
             <th>Fecha Emisión</th><th>Monto Original</th><th>Monto Pagado</th><th>Balance</th><th>Crédito</th><th>Días Restantes</th>
           </tr>
         </thead><tbody></tbody>
       </table>
 
-      <button onclick="window.print()">Imprimir Reporte 🖨️</button>
+      <div class="report-actions">
+        <button onclick="window.print()">Imprimir Reporte 🖨️</button>
+        <button id="shareStatementBtn" type="button">Compartir por WhatsApp</button>
+      </div>
     </div>
   </div>
 
@@ -142,10 +168,23 @@
 <script>
 /* ========= FIREBASE ========= */
 var db = firebase.firestore();
+const exchangeRateDisplay = ExchangeRateDisplay.create(db);
+let lastStatementClientName = '';
+let currentStatementItems = [];
 
 /* ========= CONFIG / REGLAS ========= */
 // 👇 Umbral de "próxima a vencerse"
 const PROXIMA_A_VENCER_DIAS = 5;
+
+function moneyUsd(value){
+  return '$' + Number(value || 0).toLocaleString('es-NI',{minimumFractionDigits:2,maximumFractionDigits:2});
+}
+function moneyCordobas(value){
+  return 'C$' + Number(value || 0).toLocaleString('es-NI',{minimumFractionDigits:2,maximumFractionDigits:2});
+}
+function escapeHtml(value){
+  return String(value ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#039;');
+}
 
 /* ========= CARGA CLIENTES ========= */
 function loadClients(){
@@ -192,27 +231,12 @@ function parseFechaStrEs(fechaStr){
 }
 
 function getFechaEmision(inv){
-  if(inv?.fecha?.seconds) return new Date(inv.fecha.seconds * 1000);
-  const parsed = parseFechaStrEs(inv?.fechaStr);
-  if(parsed) return parsed;
-
-  // fallback (si no hay fecha, usamos hoy para no romper cálculos)
-  return new Date();
+  const dateDay = CreditPolicy.emissionDay(inv);
+  // Midday in Nicaragua is stable when formatted in other browser time zones.
+  return dateDay ? new Date(dateDay + 'T12:00:00-06:00') : null;
 }
-
 function getDiasRestantes(inv){
-  let diasCredito = 0;
-  const metodo = inv.paymentMethod || "";
-  const match = metodo.match(/\d+/);
-  if (match) diasCredito = parseInt(match[0]);
-
-  const fechaEmision = getFechaEmision(inv);
-  const hoy = new Date();
-  const vencimiento = new Date(fechaEmision.getTime());
-  vencimiento.setDate(vencimiento.getDate() + diasCredito);
-
-  const diferenciaMs = vencimiento - hoy;
-  return Math.ceil(diferenciaMs / (1000 * 60 * 60 * 24));
+  return CreditPolicy.remainingDays(inv);
 }
 
 /* ========= ORDEN POR GRUPOS =========
@@ -224,8 +248,62 @@ function getDiasRestantes(inv){
 function getGroupRank(row){
   if (row.isPaid) return 3;
   if (row.diasRestantes < 0) return 0;
-  if (row.diasRestantes <= PROXIMA_A_VENCER_DIAS) return 1;
+  if (row.diasRestantes !== null && row.diasRestantes <= PROXIMA_A_VENCER_DIAS) return 1;
   return 2;
+}
+
+function renderStatementRows(){
+  const showPaid=document.getElementById('showPaidInvoices').checked;
+  const visibleItems=currentStatementItems
+    .filter(row=>showPaid || !row.isPaid)
+    .sort((a,b)=>{
+      const groupDifference=getGroupRank(a)-getGroupRank(b);
+      if(groupDifference) return groupDifference;
+      if(a.fechaEmisionMs!==b.fechaEmisionMs) return a.fechaEmisionMs-b.fechaEmisionMs;
+      return String(a.id).localeCompare(String(b.id));
+    });
+
+  const tbody=document.querySelector('#reportTable tbody');
+  tbody.innerHTML='';
+  let totalDebtUsd=0;
+  let totalDebtCordobas=0;
+
+  visibleItems.forEach(row=>{
+    const tr=document.createElement('tr');
+    if(row.isPaid){
+      tr.style.backgroundColor='#c8e6c9';
+    }else if(row.diasRestantes<0){
+      tr.style.backgroundColor='#f44336';
+      tr.style.color='white';
+    }else if(row.diasRestantes!==null && row.diasRestantes<=PROXIMA_A_VENCER_DIAS){
+      tr.style.backgroundColor='#ffeb3b';
+    }
+
+    if(!row.isPaid && row.saldo>0){
+      totalDebtUsd+=row.saldo;
+      totalDebtCordobas+=row.saldoCordobas;
+    }
+
+    const balanceDetail=row.isPaid
+      ? `<strong>${moneyUsd(0)}</strong><br><strong>${moneyCordobas(0)}</strong>`
+      : `<strong>${moneyUsd(row.saldo)}</strong><br><strong>${moneyCordobas(row.saldoCordobas)}</strong><br><small>Tasa: C$${Number(row.exchange.tasa).toFixed(6)}</small>`;
+    tr.innerHTML=`
+      <td>${escapeHtml(row.fechaEmisionStr || 'N/A')}</td>
+      <td>${moneyUsd(row.inv.total)}</td>
+      <td>${moneyUsd(row.montoPagado)}</td>
+      <td class="currency-pair">${balanceDetail}</td>
+      <td>${escapeHtml(row.inv.paymentMethod || 'N/A')}</td>
+      <td>${escapeHtml(row.isPaid ? 'Pagada' : row.estadoTexto)}</td>
+    `;
+    tr.onclick=()=>showAbonosModal(row.id,row.abonos);
+    tbody.appendChild(tr);
+  });
+
+  if(!visibleItems.length){
+    tbody.innerHTML=`<tr><td colspan="6">${showPaid ? 'El cliente no tiene facturas de crédito.' : 'El cliente no tiene facturas pendientes.'}</td></tr>`;
+  }
+  document.getElementById('totalDebtUsd').textContent=moneyUsd(totalDebtUsd);
+  document.getElementById('totalDebtCordobas').textContent=moneyCordobas(totalDebtCordobas);
 }
 
 async function generateReport(clientId){
@@ -238,41 +316,41 @@ async function generateReport(clientId){
       storeName.textContent=d.nombreTienda||"N/A";
       clientAddress.textContent=d.direccion||"N/A";
       clientPhone.textContent=d.telefono||"N/A";
+      lastStatementClientName=d.nombreCliente||d.nombreTienda||clientId;
     }
 
     // ===== Facturas de crédito no anuladas =====
     const invSnap=await db.collection("facturas")
       .where("clientId","==",clientId)
-      .where("paymentType","==","Credito")
-      .where("anulada","==",false)
-      .get();
+      .get({source:"server"});
 
     // ===== Procesar facturas en paralelo =====
-    const items = await Promise.all(invSnap.docs.map(async (doc)=>{
+    const items = await Promise.all(invSnap.docs.filter(doc => doc.data().paymentType === "Credito" && doc.data().anulada !== true).map(async (doc)=>{
       const inv = doc.data();
       const id = doc.id;
 
       // Traer abonos
-      const abonosSnap = await doc.ref.collection("abonos").get();
+      const abonosSnap = await doc.ref.collection("abonos").get({source:"server"});
       const abonos = abonosSnap.docs.map(a=>({...a.data(), _docId:a.id}));
 
       // Fecha emisión (para ordenar por grupos)
       const fechaEmision = getFechaEmision(inv);
-      const fechaEmisionMs = fechaEmision.getTime();
-      const fechaEmisionStr = inv.fechaStr || fechaEmision.toLocaleDateString('es-NI');
+      const fechaEmisionMs = fechaEmision ? fechaEmision.getTime() : 0;
+      const fechaEmisionStr = inv.fechaStr || (fechaEmision ? fechaEmision.toLocaleDateString('es-NI', {timeZone:'America/Managua'}) : 'Sin fecha (revisar)');
 
       // Cálculos
       const montoPagado = abonos.reduce((s,a)=>s + parseFloat(a.amount||0), 0);
-      const total = parseFloat(inv.total||0);
-      const saldo = total - montoPagado;
-      const diasRestantes = getDiasRestantes(inv);
-      const isPaid = saldo <= 0.000001; // tolerancia flotante
+      const saldo = CreditPolicy.balance(inv, abonos);
+      const isPaid = saldo <= 0;
+      let diasRestantes = null;
+      try { diasRestantes = getDiasRestantes(inv); } catch (_) { /* Historical data needs review. */ }
 
       // Estado visual/texto
       let estadoTexto = "–";
       if(!isPaid){
-        estadoTexto = (diasRestantes < 0) ? "Vencida" : diasRestantes;
+        estadoTexto = diasRestantes === null ? "Revisar vencimiento" : (diasRestantes < 0 ? "Vencida" : diasRestantes);
       }
+      const exchange = isPaid ? null : await exchangeRateDisplay.resolveInvoice(inv);
 
       return {
         id,
@@ -285,85 +363,58 @@ async function generateReport(clientId){
         estadoTexto,
         fechaEmision,
         fechaEmisionMs,
-        fechaEmisionStr
+        fechaEmisionStr,
+        exchange,
+        saldoCordobas: exchange ? ExchangeRatePolicy.cordobas(saldo, exchange.tasa) : 0
       };
     }));
 
-    // ===== ORDENAMIENTO NUEVO =====
-    // Mantener grupos (ROJO -> AMARILLO -> BLANCO -> VERDE)
-    // y dentro de cada grupo: Fecha Emisión DESC (más recientes primero)
-    /*items.sort((a,b)=>{
-      const ga = getGroupRank(a);
-      const gb = getGroupRank(b);
-      if (ga !== gb) return ga - gb;
-
-      // mismo grupo -> más reciente primero
-      if (a.fechaEmisionMs !== b.fechaEmisionMs) return b.fechaEmisionMs - a.fechaEmisionMs;
-
-      // desempate estable (por id)
-      return String(b.id).localeCompare(String(a.id));
-    });*/
-    items.sort((a,b)=>{
-      const ga = getGroupRank(a);
-      const gb = getGroupRank(b);
-    
-      // Mantener el orden por grupos: ROJO -> AMARILLO -> BLANCO -> VERDE
-      if (ga !== gb) return ga - gb;
-    
-      //  más antigua → más reciente
-      if (a.fechaEmisionMs !== b.fechaEmisionMs) return a.fechaEmisionMs - b.fechaEmisionMs;
-    
-      // Desempate estable por id (opcional)
-      return String(a.id).localeCompare(String(b.id));
-    });
-
-    // ===== Render =====
-    const tbody=document.querySelector("#reportTable tbody");
-    tbody.innerHTML="";
-    let totalDebt=0;
-
-    items.forEach(row=>{
-      const tr=document.createElement("tr");
-
-      // Colores por estado
-      if (row.isPaid){
-        tr.style.backgroundColor = "#4CAF50"; // verde
-        tr.style.color = "white";
-      } else if (row.diasRestantes < 0){
-        tr.style.backgroundColor = "#f44336"; // rojo
-        tr.style.color = "white";
-      } else if (row.diasRestantes <= PROXIMA_A_VENCER_DIAS){
-        tr.style.backgroundColor = "#ffeb3b"; // amarillo
-      }
-
-      // Suma deuda (solo saldo > 0)
-      if (!row.isPaid) totalDebt += row.saldo;
-
-      tr.innerHTML = `
-        <td>${row.id}</td>
-        <td>${row.inv.currency || "N/A"}</td>
-        <td>${row.inv.vendedor || "N/A"}</td>
-        <td>${row.fechaEmisionStr || "N/A"}</td>
-        <td>${(+row.inv.total).toFixed(2)}</td>
-        <td>${row.montoPagado.toFixed(2)}</td>
-        <td>${row.saldo.toFixed(2)}</td>
-        <td>${row.inv.paymentMethod || "N/A"}</td>
-        <td>${row.estadoTexto}</td>
-      `;
-
-      tr.onclick=()=>showAbonosModal(row.id,row.abonos);
-      tbody.appendChild(tr);
-    });
-
-    const totalDebtElem=document.getElementById("totalDebt");
-    totalDebtElem.textContent= new Intl.NumberFormat('es-NI', {minimumFractionDigits:2, maximumFractionDigits:2})
-      .format(totalDebt);
+    currentStatementItems=items;
+    renderStatementRows();
 
     document.getElementById("reportDate").textContent="Generado el: "+new Date().toLocaleString();
     reportSection.style.display="block";
   }catch(e){
     console.error(e);
     alert("Error generando reporte. 🔥");
+  }
+}
+
+function downloadBlob(blob, filename){
+  const url=URL.createObjectURL(blob);
+  const link=document.createElement('a');
+  link.href=url; link.download=filename; document.body.appendChild(link); link.click(); link.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+
+async function shareStatementByWhatsapp(){
+  const report=document.getElementById('reportSection');
+  if(!report || report.style.display==='none') return alert('Genere primero el estado de cuenta.');
+  if(typeof html2canvas==='undefined') return alert('No se pudo cargar el generador de imagen. Intente nuevamente con conexión a internet.');
+  const safeName=String(lastStatementClientName||'cliente').replace(/[^a-z0-9áéíóúñ_-]+/gi,'-');
+  const filename=`estado-de-cuenta-${safeName}.png`;
+  const shareText=`Estado de cuenta de ${lastStatementClientName||'cliente'}`;
+  const button=document.getElementById('shareStatementBtn');
+  button.disabled=true; button.textContent='Preparando imagen...';
+  try{
+    report.classList.add('sharing-statement');
+    const canvas=await html2canvas(report,{backgroundColor:'#ffffff',scale:2,useCORS:true});
+    const blob=await new Promise((resolve,reject)=>canvas.toBlob(value=>value?resolve(value):reject(new Error('No se pudo generar la imagen.')),'image/png'));
+    const file=new File([blob],filename,{type:'image/png'});
+    if(navigator.share && navigator.canShare && navigator.canShare({files:[file]})){
+      await navigator.share({title:shareText,text:shareText,files:[file]});
+    }else{
+      downloadBlob(blob,filename);
+      window.open(`https://wa.me/?text=${encodeURIComponent(shareText+' - Se descargó la imagen para adjuntarla.')}`,'_blank');
+    }
+  }catch(error){
+    if(error?.name!=='AbortError'){
+      console.error(error);
+      alert('No se pudo compartir el estado de cuenta: '+error.message);
+    }
+  }finally{
+    report.classList.remove('sharing-statement');
+    button.disabled=false; button.textContent='Compartir por WhatsApp';
   }
 }
 
@@ -387,6 +438,8 @@ function showAbonosModal(factId,abonos){
 function closeAbonosModal(){abonosModal.style.display="none";}
 
 /* ========= INIT ========= */
+document.getElementById('showPaidInvoices').onchange=renderStatementRows;
+document.getElementById('shareStatementBtn').onclick=shareStatementByWhatsapp;
 window.onload=loadClients;
 </script>
 

@@ -10,6 +10,8 @@
   <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-firestore.js"></script>
   <!-- Config de Firebase (ajusta la ruta si la tienes en otro lugar) -->
   <script src="https://facturacionweb.github.io/facturacionweb/firebase-config.js"></script>
+  <script src="./exchange-rate-policy.js"></script>
+  <script src="./exchange-rate-display.js"></script>
 
   <!-- jQuery + Select2 para mejor UX en combos -->
   <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
@@ -124,7 +126,7 @@
   <select id="facturaSelect"></select>
 
   <!-- Monto a Abonar -->
-  <label for="montoAbono">Monto a Abonar (C$):</label>
+  <label for="montoAbono">Monto a Abonar ($):</label>
   <input type="number" id="montoAbono" min="0.01" step="0.01" />
 
   <!-- Ruta del Abono -->
@@ -196,7 +198,7 @@
         <th>Factura</th>
         <th>Usuario</th>
         <th>Método</th>
-        <th>Monto (C$)</th>
+        <th>Monto ($)</th>
         <th>Saldo Pendiente</th>
         <th>Eliminar</th>
       </tr>
@@ -234,12 +236,12 @@
 
     <div style="display:flex; gap:12px; align-items: center; margin-bottom:12px;">
       <div>
-        <label for="multiMonto">Monto total a distribuir (C$):</label>
+        <label for="multiMonto">Monto total a distribuir ($):</label>
         <input type="number" id="multiMonto" min="0.01" step="0.01" />
       </div>
       <button id="btnDistribuir" style="height:38px;">Distribuir abonos</button>
       <div id="multiResumen" style="margin-left:auto; font-weight:600;">
-        Total: C$0.00 • Distribuido: C$0.00 • Restante: C$0.00
+        Total: $0.00 • Distribuido: $0.00 • Restante: $0.00
       </div>
     </div>
 
@@ -315,7 +317,26 @@
 <script>
   // Inicializar Firestore
   const db = firebase.firestore();
+  const exchangeRateDisplay = ExchangeRateDisplay.create(db);
   const clientesMap = {}; // Para mostrar nombres de clientes
+
+  async function resolveAbonoExchange(abono, fecha) {
+    if (Number(abono?.tipoCambio) > 0) {
+      return {
+        id: abono.tipoCambioId || null,
+        tasa: ExchangeRatePolicy.rate(abono.tipoCambio),
+        totalCordobas: Number.isFinite(Number(abono.montoCordobas))
+          ? Number(abono.montoCordobas)
+          : ExchangeRatePolicy.cordobas(abono.amount, abono.tipoCambio)
+      };
+    }
+    const rate = await exchangeRateDisplay.resolveDay(ExchangeRatePolicy.day(fecha));
+    return { ...rate, totalCordobas: ExchangeRatePolicy.cordobas(abono.amount, rate.tasa) };
+  }
+
+  function cordobas(value) {
+    return `C$${Number(value || 0).toFixed(2)}`;
+  }
 
   const HIST_PAGE_SIZE = 20;
   let histQuery = null;      // referencia base
@@ -398,7 +419,7 @@
           if (saldo > 0) {
             const opt = document.createElement('option');
             opt.value = doc.id;
-            opt.textContent = `Factura ${doc.id} - Saldo: C$${saldo.toFixed(2)}`;
+            opt.textContent = `Factura ${doc.id} - Saldo: $${saldo.toFixed(2)}`;
             opt.dataset.saldo = saldo;
             sel.appendChild(opt);
           }
@@ -453,7 +474,7 @@
           const n = doc.data();
           const opt = document.createElement('option');
           opt.value = doc.id;
-          opt.textContent = `${n.codigo} - C$${n.monto.toFixed(2)}`;
+          opt.textContent = `${n.codigo} - $${n.monto.toFixed(2)}`;
           opt.dataset.monto = n.monto;
           sel.appendChild(opt);
         });
@@ -532,12 +553,27 @@
     const fechaAbono = new Date();
     const consecutivoAbono = generateReferenceFromDate(fechaAbono);
     let createdAbonoPath = null;  
+    let appliedExchange = null;
     
     try {
+      const selectedRate = await exchangeRateDisplay.resolveDay(ExchangeRatePolicy.day(fechaAbono), true);
       await db.runTransaction(async (tx) => {
         const facturaRef = db.collection('facturas').doc(facturaId);
         const facturaSnap = await tx.get(facturaRef);
         if (!facturaSnap.exists) throw new Error('La factura no existe');
+        const rateRef = db.collection('tasasCambio').doc(selectedRate.id);
+        const rateSnap = await tx.get(rateRef);
+        if (!rateSnap.exists) throw new Error('La tasa de cambio del día ya no está disponible.');
+        const transactionRate = ExchangeRatePolicy.range({ id: rateSnap.id, ...rateSnap.data() }, rateSnap.id);
+        const abonoDay = ExchangeRatePolicy.day(fechaAbono);
+        if (transactionRate.fechaInicio > abonoDay || transactionRate.fechaFin < abonoDay) {
+          throw new Error('La tasa de cambio del día cambió. Intente registrar el abono nuevamente.');
+        }
+        appliedExchange = {
+          id: rateSnap.id,
+          tasa: transactionRate.tasa,
+          totalCordobas: ExchangeRatePolicy.cordobas(monto, transactionRate.tasa)
+        };
         const facturaData = facturaSnap.data();
         //const saldoActual = facturaData.saldo!==undefined ? facturaData.saldo : facturaData.total;
         const saldoActual = Math.round((facturaData.saldo !== undefined ? facturaData.saldo : facturaData.total) * 100) / 100;
@@ -563,6 +599,9 @@ const abonoRef = facturaRef.collection('abonos').doc();
           notaCreditoId: (metodo==='NotaCredito')? notaCreditoId : null,
           reference: consecutivoAbono,
           consecutivoAbono: consecutivoAbono,
+          tipoCambio: appliedExchange.tasa,
+          tipoCambioId: appliedExchange.id,
+          montoCordobas: appliedExchange.totalCordobas,
           usuario: {
             username: currentUser.username,
             fullName: currentUser.fullName
@@ -607,6 +646,7 @@ const abonoRef = facturaRef.collection('abonos').doc();
         banco,
         referenciaBancaria,
         notaCreditoId,
+        exchange: appliedExchange,
         currentUser
       });
 
@@ -621,7 +661,7 @@ const abonoRef = facturaRef.collection('abonos').doc();
 
   /*********************** RECIBO *************************/
 
-    function mostrarReciboEnPantalla({ clienteNombre, facturaId, consecutivoAbono, monto, saldoPendiente, saldoPendienteTotalCliente, fecha, ruta, metodo, banco, referenciaBancaria, notaCreditoId, currentUser }) {
+    function mostrarReciboEnPantalla({ clienteNombre, facturaId, consecutivoAbono, monto, saldoPendiente, saldoPendienteTotalCliente, fecha, ruta, metodo, banco, referenciaBancaria, notaCreditoId, exchange, currentUser }) {
     const div = document.getElementById('recibo');
     const fechaStr = fecha.toLocaleString();
   
@@ -639,9 +679,10 @@ const abonoRef = facturaRef.collection('abonos').doc();
       <p><strong>Consecutivo abono:</strong> ${consecutivoAbono || 'N/A'}</p>
       <p><strong>Método de Pago:</strong> ${metodoTxt}</p>
       <hr>
-      <p><strong>Abonado:</strong> C$${Number(monto).toFixed(2)}</p>
-      <p><strong>Saldo Pendiente a Factura:</strong> C$${Number(saldoPendiente).toFixed(2)}</p>
-      <p><strong>Saldo Pendiente Total:</strong> C$${Number(saldoPendienteTotalCliente || 0).toFixed(2)}</p>
+      <p><strong>Abonado:</strong> $${Number(monto).toFixed(2)}</p>
+      <p><strong>Equivalente abonado en córdobas:</strong> ${exchange ? `${cordobas(exchange.totalCordobas)} (tasa C$${Number(exchange.tasa).toFixed(6)} por US$1)` : 'No disponible'}</p>
+      <p><strong>Saldo Pendiente a Factura:</strong> $${Number(saldoPendiente).toFixed(2)}</p>
+      <p><strong>Saldo Pendiente Total:</strong> $${Number(saldoPendienteTotalCliente || 0).toFixed(2)}</p>
     `;
     document.getElementById('reciboContainer').style.display = 'block';
   }
@@ -697,8 +738,8 @@ const abonoRef = facturaRef.collection('abonos').doc();
           </td>
           <td>${(a.usuario && (a.usuario.fullName || a.usuario.username)) || 'Administrador'}</td>
           <td>${a.metodoPago}</td>
-          <td>C$${a.amount.toFixed(2)}</td>
-          <td>C$${a.pendingBalance.toFixed(2)}</td>
+          <td>$${a.amount.toFixed(2)}</td>
+          <td>$${a.pendingBalance.toFixed(2)}</td>
           <td>
             <button onclick="eliminarAbono('${facturaId}', '${abonoId}')" style="padding:5px 10px; background:#dc3545; color:white; border:none; border-radius:4px;">Eliminar</button>
           </td>
@@ -791,10 +832,13 @@ function viewInvoiceDetail(invoiceId) {
     if(doc.exists) {
       const invoice = doc.data();
       window.__currentInvoiceItems = invoice.items;
-      db.collection("clientes").doc(invoice.clientId).get().then((clientDoc) => {
+      return Promise.all([
+        db.collection("clientes").doc(invoice.clientId).get(),
+        exchangeRateDisplay.resolveInvoice(invoice)
+      ]).then(([clientDoc, exchange]) => {
         const client = clientDoc.data();
-        let currencySymbol = invoice.currency === 'CORD' ? 'C$' : '$';
-        let currencyText = invoice.currency === 'CORD' ? 'Córdobas (C$)' : 'Dólares ($)';
+        let currencySymbol = '$';
+        let currencyText = invoice.currency === 'CORD' ? 'Córdobas ($)' : 'Dólares ($)';
 
         // Mostrar "ANULADA" si es true
         let invoiceStatus = invoice.anulada 
@@ -856,6 +900,10 @@ function viewInvoiceDetail(invoiceId) {
                 <td colspan="4" style="text-align: right;"><strong>Total a Pagar:</strong></td>
                 <td><strong>${currencySymbol}${invoice.total.toFixed(2)}</strong></td>
               </tr>
+              <tr>
+                <td colspan="4" style="text-align:right;"><strong>Equivalente en córdobas (C$${Number(exchange.tasa).toFixed(6)} por US$1):</strong></td>
+                <td><strong>C$${Number(exchange.totalCordobas).toFixed(2)}</strong></td>
+              </tr>
             </table>
         `;
         document.getElementById('modalInvoiceContent').innerHTML = invoiceHTML;
@@ -864,6 +912,7 @@ function viewInvoiceDetail(invoiceId) {
     }
   }).catch((error) => {
     console.error("Error al ver factura: ", error);
+    alert('No se pudo mostrar la factura: ' + error.message);
   });
 }
 
@@ -912,8 +961,8 @@ return `
     </td>
     <td>${(a.usuario && (a.usuario.fullName || a.usuario.username)) || 'Administrador'}</td>
     <td>${a.metodoPago}</td>
-    <td>C$${a.amount.toFixed(2)}</td>
-    <td>C$${a.pendingBalance.toFixed(2)}</td>
+    <td>$${a.amount.toFixed(2)}</td>
+    <td>$${a.pendingBalance.toFixed(2)}</td>
     <td>
       <button onclick="eliminarAbono('${facturaId}', '${abonoId}')" style="padding:5px 10px; background:#dc3545; color:white; border:none; border-radius:4px;">Eliminar</button>
     </td>
@@ -932,6 +981,7 @@ return `
 
     const a = snap.data();
     const fecha = (typeof a.dateTime?.toDate === 'function') ? a.dateTime.toDate() : new Date(a.dateTime);
+    const exchange = await resolveAbonoExchange(a, fecha);
     // ✅ Consecutivo del abono (persistido en Firestore)
     // Importante: NO lo generamos con “ahora”, sino con la fecha real en que se aplicó el abono.
     let consecutivoAbono = a.consecutivoAbono || a.reference || null;
@@ -964,6 +1014,7 @@ return `
       banco: a.banco || 'N/A',
       referenciaBancaria: a.referenciaBancaria || 'N/A',
       notaCreditoId: a.notaCreditoId || null,
+      exchange,
       // Mostramos "Registrado por" con el usuario que quedó guardado en el abono
       currentUser: {
         fullName: (a.usuario && a.usuario.fullName) || (a.usuario && a.usuario.username) || 'Administrador',
@@ -995,10 +1046,10 @@ return `
     }
   }
   
-  function formatCordobas(n) {
+  function formatDollars(n) {
     const num = Number(n);
-    if (Number.isNaN(num)) return 'C$0.00';
-    return `C$${num.toFixed(2)}`;
+    if (Number.isNaN(num)) return '$0.00';
+    return `$${num.toFixed(2)}`;
   }
   
   function buildAbonoThermalText(payload) {
@@ -1015,6 +1066,7 @@ return `
       monto,
       saldoPendiente,
       saldoPendienteTotalCliente,
+      exchange,
       usuario
     } = payload || {};
   
@@ -1047,9 +1099,13 @@ return `
   
     parts.push("[C]" + SEP);
   
-    parts.push(`[L]Monto abonado: ${formatCordobas(monto)}`);
-    parts.push(`[L]Saldo factura: ${formatCordobas(saldoPendiente)}`);
-    parts.push(`[L]Saldo cliente: ${formatCordobas(saldoPendienteTotalCliente)}`);
+    parts.push(`[L]Monto abonado: ${formatDollars(monto)}`);
+    if (exchange) {
+      parts.push(`[L]Equivalente C$: ${cordobas(exchange.totalCordobas)}`);
+      parts.push(`[L]Tasa: C$${Number(exchange.tasa).toFixed(6)} por US$1`);
+    }
+    parts.push(`[L]Saldo factura: ${formatDollars(saldoPendiente)}`);
+    parts.push(`[L]Saldo cliente: ${formatDollars(saldoPendienteTotalCliente)}`);
   
     parts.push("[C]" + SEP);
     if (usuario) parts.push(`[L]Registrado por: ${usuario}`);
@@ -1073,6 +1129,7 @@ return `
   
       const a = snap.data();
       const fecha = (typeof a.dateTime?.toDate === 'function') ? a.dateTime.toDate() : new Date(a.dateTime);
+      const exchange = await resolveAbonoExchange(a, fecha);
       // ✅ Consecutivo del abono (persistido en Firestore)
       // Importante: NO lo generamos con “ahora”, sino con la fecha real en que se aplicó el abono.
       let consecutivoAbono = a.consecutivoAbono || a.reference || null;
@@ -1102,6 +1159,7 @@ const totalCliente = (a.saldoPendienteTotalCliente != null)
         monto: a.amount,
         saldoPendiente: a.pendingBalance,
         saldoPendienteTotalCliente: totalCliente,
+        exchange,
         usuario
       });
   
@@ -1164,6 +1222,7 @@ function renderMultiReciboHtml(payload) {
     <p><strong>Referencia lote:</strong> ${p.refBase || 'N/A'}</p>
     <hr>
     <p><strong>Total abonado:</strong> ${cord(total)}</p>
+    <p><strong>Equivalente total en córdobas:</strong> ${p.exchange ? `${cordobas(p.exchange.totalCordobas)} (tasa C$${Number(p.exchange.tasa).toFixed(6)} por US$1)` : 'No disponible'}</p>
     <p><strong>Saldo Pendiente Total:</strong> ${cord(Number(p.saldoPendienteTotalCliente || 0))}</p>
 
     <div style="margin-top:12px;">
@@ -1257,13 +1316,17 @@ function buildMultiAbonoThermalText(payload) {
     const saldoDespues = it.saldoDespues || 0;
 
     parts.push(`[L]${idx + 1}. F:${facturaId}`);
-    parts.push(`[L]   Abono: ${formatCordobas(monto)}`);
-    parts.push(`[L]   Saldo: ${formatCordobas(saldoDespues)}`);
+    parts.push(`[L]   Abono: ${formatDollars(monto)}`);
+    parts.push(`[L]   Saldo: ${formatDollars(saldoDespues)}`);
   });
 
   parts.push("[C]" + SEP);
-  parts.push(`[L]Total abonado: ${formatCordobas(p.totalAplicado || 0)}`);
-  parts.push(`[L]Saldo cliente: ${formatCordobas(p.saldoPendienteTotalCliente || 0)}`);
+  parts.push(`[L]Total abonado: ${formatDollars(p.totalAplicado || 0)}`);
+  if (p.exchange) {
+    parts.push(`[L]Equivalente C$: ${cordobas(p.exchange.totalCordobas)}`);
+    parts.push(`[L]Tasa: C$${Number(p.exchange.tasa).toFixed(6)} por US$1`);
+  }
+  parts.push(`[L]Saldo cliente: ${formatDollars(p.saldoPendienteTotalCliente || 0)}`);
 
   parts.push("[C]" + SEP);
   parts.push("[C]Gracias por su pago");
@@ -1385,8 +1448,8 @@ function setupHistorialInfiniteScroll() {
   
   /************* Utils *************/
   function cord(n) {
-    if (isNaN(n)) return 'C$0.00';
-    return 'C$' + (Math.round(n * 100) / 100).toFixed(2);
+    if (isNaN(n)) return '$0.00';
+    return '$' + (Math.round(n * 100) / 100).toFixed(2);
   }
   function toDateMaybe(tsOrDate) {
     // Firestore Timestamp o Date/ISO
@@ -1682,14 +1745,24 @@ async function aplicarAbonos() {
 
   const facturaRefs = targets.map(t => db.collection('facturas').doc(t.id));
   let accionesAplicadas = [];
+  let appliedExchange = null;
 
   try {
-    
+    const selectedRate = await exchangeRateDisplay.resolveDay(ExchangeRatePolicy.day(fecha), true);
     const createdAbonoPaths = []; // 👈 NUEVO
     
     await db.runTransaction(async (tx) => {
       // 2) LEER TODO PRIMERO (todas las facturas dentro de la transacción)
       const snaps = await Promise.all(facturaRefs.map(ref => tx.get(ref)));
+      const rateRef = db.collection('tasasCambio').doc(selectedRate.id);
+      const rateSnap = await tx.get(rateRef);
+      if (!rateSnap.exists) throw new Error('La tasa de cambio del día ya no está disponible.');
+      const transactionRate = ExchangeRatePolicy.range({ id: rateSnap.id, ...rateSnap.data() }, rateSnap.id);
+      const abonoDay = ExchangeRatePolicy.day(fecha);
+      if (transactionRate.fechaInicio > abonoDay || transactionRate.fechaFin < abonoDay) {
+        throw new Error('La tasa de cambio del día cambió. Intente aplicar los abonos nuevamente.');
+      }
+      appliedExchange = { id: rateSnap.id, tasa: transactionRate.tasa };
 
       // 3) Recalcular distribución con saldos actuales (a prueba de concurrencia)
       let restante = Math.round(montoTotal * 100) / 100;
@@ -1743,6 +1816,9 @@ async function aplicarAbonos() {
           reference: `${refBase}-${String(i + 1).padStart(2, '0')}`,
             consecutivoAbono: `${refBase}-${String(i + 1).padStart(2, '0')}`,
                     consecutivoAbono: `${refBase}-${String(i + 1).padStart(2, '0')}`, 
+          tipoCambio: appliedExchange.tasa,
+          tipoCambioId: appliedExchange.id,
+          montoCordobas: ExchangeRatePolicy.cordobas(aplicar, appliedExchange.tasa),
 usuario: {
             username: currentUser.username,
             fullName: currentUser.fullName
@@ -1780,6 +1856,7 @@ usuario: {
     const totalAplicado = Math.round(
       accionesAplicadas.reduce((acc, it) => acc + Number(it.monto || 0), 0) * 100
     ) / 100;
+    appliedExchange.totalCordobas = ExchangeRatePolicy.cordobas(totalAplicado, appliedExchange.tasa);
 
     // Guardar snapshot para impresión
     lastMultiReceiptPayload = {
@@ -1791,6 +1868,7 @@ usuario: {
       referenciaBancaria,
       refBase,
       totalAplicado,
+      exchange: appliedExchange,
       saldoPendienteTotalCliente: totalCliente,
       items: accionesAplicadas
     };

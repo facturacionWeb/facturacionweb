@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Administración de tasas de cambio</title>
+  <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-app.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-firestore.js"></script>
+  <script src="https://facturacionweb.github.io/facturacionweb/firebase-config.js"></script>
+  <script src="./exchange-rate-policy.js"></script>
+  <script src="./exchange-rate-service.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 24px; font-family: Arial, sans-serif; background: #f4f6f8; color: #172b3f; }
+    a { color: #0f5fa8; font-weight: 700; text-decoration: none; }
+    main { max-width: 1000px; margin: 18px auto; }
+    .card { background: #fff; border: 1px solid #d8dee9; border-radius: 8px; padding: 20px; margin-bottom: 20px; box-shadow: 0 8px 24px rgba(15,23,42,.06); }
+    h1, h2 { margin-top: 0; }
+    .intro { color: #5d6b79; line-height: 1.5; }
+    .form-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 16px; }
+    label { display: block; font-weight: 700; margin-bottom: 7px; }
+    input { width: 100%; padding: 11px 12px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 15px; }
+    .actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 18px; }
+    button { padding: 9px 13px; border: 1px solid #b8c2d0; border-radius: 6px; background: #fff; cursor: pointer; }
+    button.primary { background: #0f5fa8; border-color: #0f5fa8; color: #fff; font-weight: 700; }
+    button.danger { color: #b42318; border-color: #fecdca; background: #fef3f2; }
+    button:disabled { opacity: .55; cursor: wait; }
+    .message { min-height: 22px; margin: 12px 0 0; font-weight: 700; }
+    .message.error { color: #b42318; }
+    .message.success { color: #027a48; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { border: 1px solid #d8dee9; padding: 10px; text-align: left; }
+    th { background: #eef2f7; }
+    .historical { display: inline-block; padding: 3px 8px; border-radius: 999px; background: #fff4d6; color: #7a5300; font-size: 12px; font-weight: 700; }
+    @media(max-width:720px) { body { padding: 14px; } .form-grid { display: block; } .field { margin-bottom: 14px; } }
+  </style>
+  <script type="module">
+    import { requireAccess } from './auth.js';
+    requireAccess('tasascambio');
+  </script>
+</head>
+<body>
+  <a href="index.html">Volver al menú principal</a>
+  <main>
+    <h1>Tasas de cambio</h1>
+    <p class="intro">Configure la cantidad de córdobas equivalente a un dólar para cada período. Las fechas inicial y final son inclusivas y los rangos no pueden superponerse.</p>
+
+    <section class="card">
+      <h2 id="formTitle">Nueva tasa</h2>
+      <div class="form-grid">
+        <div class="field">
+          <label for="startDate">Fecha inicial</label>
+          <input type="date" id="startDate">
+        </div>
+        <div class="field">
+          <label for="endDate">Fecha final</label>
+          <input type="date" id="endDate">
+        </div>
+        <div class="field">
+          <label for="rateValue">Córdobas por US$1</label>
+          <input type="number" id="rateValue" min="0.000001" step="0.000001" placeholder="Ej. 36.900000">
+        </div>
+      </div>
+      <div class="actions">
+        <button id="saveRate" class="primary" type="button">Guardar tasa</button>
+        <button id="cancelEdit" type="button" hidden>Cancelar edición</button>
+        <button id="refreshRates" type="button">Actualizar listado</button>
+      </div>
+      <p id="message" class="message" role="status" aria-live="polite"></p>
+    </section>
+
+    <section class="card">
+      <h2>Períodos configurados</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Fecha inicial</th><th>Fecha final</th><th>Tasa</th><th>Tipo</th><th>Acciones</th></tr></thead>
+          <tbody id="rateTable"><tr><td colspan="5">Cargando tasas...</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const db = firebase.firestore();
+    const currentUser = () => JSON.parse(sessionStorage.getItem('currentUser') || 'null');
+    const service = ExchangeRateService.create(db, currentUser);
+    let editingId = null;
+    let editingHistorical = false;
+    let rows = [];
+    const el = id => document.getElementById(id);
+
+    function escapeHtml(value) {
+      return String(value ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#039;');
+    }
+    function localDate(value) {
+      const [year, month, day] = String(value || '').split('-');
+      return year && month && day ? `${day}/${month}/${year}` : 'N/A';
+    }
+    function message(text = '', type = '') {
+      el('message').textContent = text;
+      el('message').className = `message ${type}`.trim();
+    }
+    function setBusy(busy) {
+      ['saveRate','cancelEdit','refreshRates'].forEach(id => el(id).disabled = busy);
+      el('rateTable').querySelectorAll('button').forEach(button => button.disabled = busy);
+    }
+    function clearForm() {
+      editingId = null;
+      editingHistorical = false;
+      el('startDate').value = '';
+      el('endDate').value = '';
+      el('rateValue').value = '';
+      el('formTitle').textContent = 'Nueva tasa';
+      el('saveRate').textContent = 'Guardar tasa';
+      el('cancelEdit').hidden = true;
+    }
+    function render() {
+      const body = el('rateTable');
+      body.replaceChildren();
+      if (!rows.length) {
+        body.innerHTML = '<tr><td colspan="5">No hay tasas configuradas.</td></tr>';
+        return;
+      }
+      for (const row of rows) {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td>${localDate(row.fechaInicio)}</td><td>${localDate(row.fechaFin)}</td><td>C$${Number(row.tasa).toFixed(6)} por US$1</td><td>${row.historica ? '<span class="historical">Histórica</span>' : 'Regular'}</td><td></td>`;
+        const actions = tr.lastElementChild;
+        const edit = document.createElement('button');
+        edit.type = 'button'; edit.textContent = 'Editar'; edit.onclick = () => editRate(row.id);
+        actions.appendChild(edit);
+        if (!row.historica) {
+          const remove = document.createElement('button');
+          remove.type = 'button'; remove.className = 'danger'; remove.textContent = 'Eliminar'; remove.onclick = () => deleteRate(row.id);
+          actions.appendChild(remove);
+        }
+        body.appendChild(tr);
+      }
+    }
+    async function loadRates() {
+      setBusy(true); message('Cargando tasas...');
+      try { rows = await service.list(); render(); message(`${rows.length} período(s) configurado(s).`); }
+      catch (error) { message(error.message, 'error'); }
+      finally { setBusy(false); }
+    }
+    function editRate(id) {
+      const row = rows.find(item => item.id === id);
+      if (!row) return;
+      editingId = id; editingHistorical = row.historica === true;
+      el('startDate').value = row.fechaInicio;
+      el('endDate').value = row.fechaFin;
+      el('rateValue').value = row.tasa;
+      el('formTitle').textContent = 'Editar tasa';
+      el('saveRate').textContent = 'Guardar cambios';
+      el('cancelEdit').hidden = false;
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+    async function saveRate() {
+      setBusy(true); message('Guardando...');
+      try {
+        await service.save({ fechaInicio: el('startDate').value, fechaFin: el('endDate').value, tasa: el('rateValue').value, historica: editingHistorical }, editingId);
+        clearForm(); await loadRates(); message('Tasa guardada correctamente.', 'success');
+      } catch (error) { message(error.message, 'error'); }
+      finally { setBusy(false); }
+    }
+    async function deleteRate(id) {
+      if (!confirm('¿Eliminar esta tasa de cambio?')) return;
+      setBusy(true);
+      try { await service.remove(id); await loadRates(); message('Tasa eliminada.', 'success'); }
+      catch (error) { message(error.message, 'error'); }
+      finally { setBusy(false); }
+    }
+
+    el('saveRate').onclick = saveRate;
+    el('cancelEdit').onclick = () => { clearForm(); message(); };
+    el('refreshRates').onclick = loadRates;
+    window.addEventListener('load', loadRates);
+  </script>
+</body>
+</html>

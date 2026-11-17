@@ -6,6 +6,8 @@
   <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-app.js"></script>
   <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-firestore.js"></script>
   <script src="https://facturacionweb.github.io/facturacionweb/firebase-config.js"></script>
+  <script src="./exchange-rate-policy.js"></script>
+  <script src="./exchange-rate-display.js"></script>
   <style>
     body { font-family: Arial, sans-serif; padding: 20px; background: #f4f4f4; }
     .container { max-width: 1000px; margin: auto; background: #fff; padding: 20px; box-shadow: 0 0 10px rgba(0,0,0,0.1); }
@@ -41,6 +43,7 @@
 
   <script>
     const db = firebase.firestore();
+    const exchangeRateDisplay = ExchangeRateDisplay.create(db);
     const clientId = new URLSearchParams(window.location.search).get('clientId');
     if (!clientId) {
       alert("ID de cliente no proporcionado");
@@ -90,7 +93,7 @@
             invoiceTable.innerHTML += `<tr>
               <td>${data.consecutivo || 'N/A'}</td>
               <td>${date}</td>
-              <td>${data.total?.toFixed(2) || '0.00'}</td>
+              <td>$${data.total?.toFixed(2) || '0.00'}</td>
               <td>${data.paymentType || 'N/A'}</td>
               <td><button onclick="showInvoiceDetail('${doc.id}')">Ver Detalle</button></td>
             </tr>`;
@@ -112,7 +115,10 @@
           return;
         }
         const invoice = invoiceDoc.data();
-        db.collection("clientes").doc(invoice.clientId).get().then(clientDoc => {
+        return Promise.all([
+          db.collection("clientes").doc(invoice.clientId).get(),
+          exchangeRateDisplay.resolveInvoice(invoice)
+        ]).then(([clientDoc, exchange]) => {
           const client = clientDoc.data();
           const grouped = agruparItemsFactura(invoice.items || []);
 
@@ -132,12 +138,13 @@
               <tr>
                 <td>${item.quantity}</td>
                 <td>${item.brand} ${item.model}<br><small>${item.imeis?.length ? 'IMEIs:<br>' + item.imeis.join('<br>') : ''}</small></td>
-                <td>${item.price.toFixed(2)}</td>
+                <td>$${item.price.toFixed(2)}</td>
                 <td>${item.discount}%</td>
-                <td>${item.total.toFixed(2)}</td>
+                <td>$${item.total.toFixed(2)}</td>
               </tr>`).join('')}
-            <tr><td colspan="4" style="text-align:right;">Envío:</td><td>${invoice.shipping?.toFixed(2) || '0.00'}</td></tr>
-            <tr><td colspan="4" style="text-align:right;"><strong>Total:</strong></td><td><strong>${invoice.total.toFixed(2)}</strong></td></tr>
+            <tr><td colspan="4" style="text-align:right;">Envío:</td><td>$${invoice.shipping?.toFixed(2) || '0.00'}</td></tr>
+            <tr><td colspan="4" style="text-align:right;"><strong>Total en dólares:</strong></td><td><strong>$${invoice.total.toFixed(2)}</strong></td></tr>
+            <tr><td colspan="4" style="text-align:right;"><strong>Equivalente en córdobas (C$${Number(exchange.tasa).toFixed(6)} por US$1):</strong></td><td><strong>C$${Number(exchange.totalCordobas).toFixed(2)}</strong></td></tr>
           </table>`;
           container.innerHTML = html;
         });

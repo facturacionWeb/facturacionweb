@@ -26,6 +26,20 @@
     th{background:#e9e9e9}
     .actions button{width:auto;margin:0 3px;padding:6px 10px;font-size:12px}
     .delete-btn{background:#dc3545} .delete-btn:hover{background:#b02a37}
+    .permissions-panel{margin:10px 0 18px;border:1px solid #cfd7e3;border-radius:8px;overflow:hidden;background:#fff}
+    .permissions-table{margin:0;table-layout:fixed}
+    .permissions-table th,.permissions-table td{text-align:left;padding:10px 12px}
+    .permissions-table .permission-category th{background:#eaf2fb;color:#234a72;font-size:15px;border-color:#c5d7ea}
+    .permissions-table .permission-check{width:85px;text-align:center}
+    .permissions-table input[type="checkbox"]{width:20px;height:20px;margin:0;vertical-align:middle;cursor:pointer}
+    .permissions-table label{display:block;margin:0;padding:0;font-weight:normal;cursor:pointer}
+    .permissions-table tr:hover td{background:#f8fbff}
+    @media(max-width:600px){
+      body{padding:10px}
+      .container{padding:14px}
+      .permissions-table .permission-check{width:60px}
+      .permissions-table th,.permissions-table td{padding:9px 8px}
+    }
   </style>
 </head>
 <body>
@@ -55,7 +69,7 @@
     </select>
 
     <label>Permisos de acceso:</label>
-    <div id="pageList"></div>
+    <div id="pageList" class="permissions-panel"></div>
 
     <button onclick="addOrUpdateUser()">💾 Agregar / Actualizar</button>
     <button onclick="clearFields()">🧹 Limpiar Campos</button>
@@ -78,32 +92,42 @@
 
     // ---------- Catálogo de páginas ----------
     const PAGES = [
-      {key:'usuarios',label:'Administrar Usuarios'},
-      {key:'clientes',label:'Administrar Clientes'},
-      {key:'proveedores',label:'Administrar Proveedores'},
-      {key:'articulos',label:'Administrar Artículos'},
-      {key:'facturas',label:'Facturar'},
-      {key:'abonar',label:'Abonar'},
-      {key:'notascredito',label:'Notas de Crédito'},
-      {key:'cargamasivaimei',label:'Carga IMEIs x Ruta'},
-      {key:'reportearticulos',label:'Reporte Artículos'},
-      {key:'reportearticulosxruta',label:'Reporte por Ruta'},
-      {key:'reporteestadoscuenta',label:'Estado de Cuenta'},
-      {key:'reportefacturas',label:'Reporte Facturas'},
-      {key:'buscar',label:'Buscar Item'},
-      {key:'dashboard',label:'Dashboard Ventas'}
+      {key:'usuarios',label:'Administrar Usuarios',group:'Administración'},
+      {key:'clientes',label:'Administrar Clientes',group:'Administración'},
+      {key:'proveedores',label:'Administrar Proveedores',group:'Administración'},
+      {key:'articulos',label:'Administrar Artículos',group:'Administración'},
+      {key:'tasascambio',label:'Administrar tasas de cambio',group:'Administración'},
+      {key:'facturas',label:'Facturar',group:'Operaciones'},
+      {key:'abonar',label:'Abonar',group:'Operaciones'},
+      {key:'notascredito',label:'Notas de Crédito',group:'Operaciones'},
+      {key:'cargamasivaimei',label:'Carga IMEIs x Ruta',group:'Operaciones'},
+      {key:'buscar',label:'Buscar Item',group:'Operaciones'},
+      {key:'autorizacionescredito',label:'Autorizar ventas a crédito con mora',group:'Autorizaciones'},
+      {key:'autorizacionesanulacion',label:'Autorizar anulación de facturas',group:'Autorizaciones'},
+      {key:'autorizacionesdescuentos',label:'Autorizar descuentos de facturas',group:'Autorizaciones'},
+      {key:'reportearticulos',label:'Reporte Artículos',group:'Reportes'},
+      {key:'reportearticulosxruta',label:'Reporte por Ruta',group:'Reportes'},
+      {key:'reporteestadoscuenta',label:'Estado de Cuenta',group:'Reportes'},
+      {key:'reportefacturas',label:'Reporte Facturas',group:'Reportes'},
+      {key:'dashboard',label:'Dashboard Ventas',group:'Reportes'}
     ];
 
     // ---------- Renderizar checkboxes ----------
     function renderPageCheckboxes(){
       const wrap = document.getElementById('pageList');
-      wrap.innerHTML = '';
-      PAGES.forEach(p=>{
-        wrap.innerHTML += `
-          <label style="display:inline-block;margin:5px 10px 5px 0;">
-            <input type="checkbox" value="${p.key}"> ${p.label}
-          </label>`;
-      });
+      const groups = [...new Set(PAGES.map(page=>page.group))];
+      wrap.innerHTML = `<table class="permissions-table" aria-label="Permisos de acceso">
+        <thead><tr><th class="permission-check">Asignar</th><th>Permiso</th></tr></thead>
+        ${groups.map(group=>`
+          <tbody>
+            <tr class="permission-category"><th colspan="2">${group}</th></tr>
+            ${PAGES.filter(page=>page.group===group).map(page=>`
+              <tr>
+                <td class="permission-check"><input id="permission-${page.key}" type="checkbox" value="${page.key}"></td>
+                <td><label for="permission-${page.key}">${page.label}</label></td>
+              </tr>`).join('')}
+          </tbody>`).join('')}
+      </table>`;
     }
 
     // Helpers permisos
@@ -149,7 +173,17 @@
         .then(()=>{ alert('Usuario guardado ✅'); loadUsers(); clearFields(); })
         .catch(err=>console.error('Error al guardar',err));
     }*/
-    function addOrUpdateUser(){
+    async function ensureUserManagementAccess(){
+      const current = JSON.parse(sessionStorage.getItem('currentUser') || 'null');
+      if (!current?.username) throw new Error('Debe iniciar sesión.');
+      const snap = await db.collection('users').doc(current.username).get({source:'server'});
+      if (!snap.exists || !snap.data().allowedPages?.includes('usuarios')) {
+        throw new Error('No tiene permiso para administrar usuarios o asignar autorizadores.');
+      }
+    }
+
+    async function addOrUpdateUser(){
+        try { await ensureUserManagementAccess(); } catch (error) { alert(error.message); return; }
         const newUsername = username.value.trim();
         if(!newUsername) return alert('Username requerido ⚠️');
       
@@ -190,7 +224,8 @@
 
 
     // ---------- Eliminar ----------
-    function deleteUser(user){
+    async function deleteUser(user){
+      try { await ensureUserManagementAccess(); } catch (error) { alert(error.message); return; }
       if(!confirm(`¿Eliminar al usuario ${user}?`)) return;
       db.collection('users').doc(user).delete()
         .then(()=>{ alert('Eliminado'); loadUsers(); })
@@ -208,7 +243,8 @@
     }
 
     // ---------- Cargar tabla ----------
-    function loadUsers(){
+    async function loadUsers(){
+      try { await ensureUserManagementAccess(); } catch (error) { alert(error.message); return; }
       db.collection('users').get().then(q=>{
         const tbody = document.getElementById('userTable');
         tbody.innerHTML = '';

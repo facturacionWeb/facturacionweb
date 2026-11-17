@@ -9,6 +9,15 @@
   <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-firestore.js"></script>
   <!-- Firebase Config (ajusta la URL si tu config está en otro lado) -->
   <script src="https://facturacionweb.github.io/facturacionweb/firebase-config.js"></script>
+  <script src="./credit-policy.js"></script>
+  <script src="./exchange-rate-policy.js"></script>
+  <script src="./exchange-rate-display.js"></script>
+  <script src="./credit-service.js"></script>
+  <script src="./invoice-void-policy.js"></script>
+  <script src="./invoice-void-service.js"></script>
+  <script src="./discount-policy.js"></script>
+  <script src="./discount-service.js"></script>
+  <script src="./invoice-draft-store.js"></script>
   <!-- jQuery -->
   <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
   <!-- Select2 CSS y JS -->
@@ -208,6 +217,28 @@
     .sharing-invoice .invoice-modal-actions {
       display: none !important;
     }
+    .invoice-draft-status {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin: 10px 0 18px;
+      padding: 10px 12px;
+      border: 1px solid #b8d4e8;
+      border-radius: 6px;
+      background: #eef7fd;
+      color: #24506d;
+    }
+    .invoice-draft-status.error {
+      border-color: #f0b8b8;
+      background: #fff2f2;
+      color: #9d1c1c;
+    }
+    .invoice-draft-status button {
+      width: auto;
+      margin: 0;
+      flex: 0 0 auto;
+    }
   </style>
 </head>
 <body>
@@ -217,6 +248,11 @@
     
     <!-- Sección: Crear Nueva Factura -->
     <h2>Crear Nueva Factura</h2>
+    <div id="invoiceDraftStatus" class="invoice-draft-status" role="status" aria-live="polite">
+      <span id="invoiceDraftStatusText">Buscando el último borrador del usuario…</span>
+      <button id="discardInvoiceDraftBtn" type="button" hidden>Descartar borrador</button>
+    </div>
+    <fieldset id="invoiceDraftForm" style="border:0;padding:0;margin:0;min-width:0">
     <label for="clientSelect">Selecciona Cliente:</label>
     <select id="clientSelect"></select>
 
@@ -265,7 +301,7 @@
     <h3>Escaneo de IMEI para Facturación 📲</h3>
     <label for="invoiceImei">Escanear IMEI:</label>
     <input type="text" id="invoiceImei" placeholder="Escanea el IMEI del artículo" />
-    <button onclick="addInvoiceItemByScan()">Agregar IMEI</button>
+    <button id="addInvoiceItemBtn" onclick="addInvoiceItemByScan()">Agregar IMEI</button>
 
     <!-- Tabla de previsualización de items escaneados -->
     <!--<h3>Previsualización de Items Escaneados 📋</h3>-->
@@ -282,8 +318,7 @@
       <thead>
         <tr>
           <th>Artículo</th>
-          <th>Precio Venta</th>
-          <th>Descuento (%)</th>
+          <th>Precio de Lista</th>
           <th>Total</th>
           <th>Acciones</th>
         </tr>
@@ -292,7 +327,7 @@
         <!-- Se llenará dinámicamente -->
       </tbody>
     </table>
-    <button onclick="saveInvoicePreviewItems()">Guardar Items Escaneados ➕</button>
+    <button id="saveInvoicePreviewBtn" onclick="saveInvoicePreviewItems()">Guardar Items Escaneados ➕</button>
     <h3>Total Previsualización: <span id="previewTotal">0.00</span></h3>
 
     <!-- ****************************************************************** -->
@@ -306,8 +341,8 @@
         <tr>
           <th>Artículo</th>
           <th>Cantidad</th>
-          <th>Precio Venta</th>
-          <th>Descuento (%)</th>
+          <th>Precio Aplicado</th>
+          <th hidden>Descuento</th>
           <th>Total</th>
           <th>Acciones</th>
         </tr>
@@ -316,11 +351,46 @@
         <!-- Aquí se agregan las filas dinámicamente -->
       </tbody>
     </table>
+    <section id="articleDiscountSection" style="margin-top:18px">
+      <h3>Precios por artículo</h3>
+      <p>El precio indicado se aplicará a todos los IMEI asociados al mismo artículo.</p>
+      <table id="articleDiscountTable">
+        <thead><tr><th>Artículo</th><th>Cantidad de IMEI</th><th>Precio de lista por IMEI</th><th>Precio solicitado por IMEI</th><th>Ahorro total</th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <label for="discountReason">Motivo del descuento:</label>
+      <textarea id="discountReason" maxlength="2000" style="width:100%;box-sizing:border-box;min-height:70px"></textarea>
+      <button id="requestDiscountBtn" type="button">Solicitar aprobación de descuento</button>
+      <p id="discountStatus" role="status" aria-live="polite"></p>
+    </section>
     <label for="shippingAmount">Monto de Envío:</label>
     <input type="number" id="shippingAmount" value="0" min="0" step="0.01" onchange="recalculateInvoice()" />
-    <h3>Total a Pagar: <span id="invoiceTotal">0.00</span></h3>
-    <button id="createInvoiceBtn" onclick="createInvoice()">Crear Factura 💵</button>
+    <h3>Total a Pagar: $<span id="invoiceTotal">0.00</span></h3>
+    <h3>Equivalente en córdobas: C$<span id="invoiceTotalCordobas">--</span></h3>
+    <p id="exchangeRateStatus" role="status" aria-live="polite"></p>
+    <button id="refreshExchangeRateBtn" type="button">Actualizar tasa de cambio</button>
+    <section id="creditGate" hidden style="background:#fff4da;padding:14px;border:1px solid #e4c46a;border-radius:6px">
+      <h3>Autorización de crédito</h3>
+      <p id="creditStatus" role="status" aria-live="polite" style="white-space:pre-line"></p>
+      <button id="refreshDebtBtn" type="button">Verificar deuda nuevamente</button>
+      <label for="creditReason">Motivo de la solicitud:</label>
+      <textarea id="creditReason" maxlength="2000" style="width:100%;box-sizing:border-box;min-height:70px"></textarea>
+      <button id="requestCreditBtn" type="button">Solicitar autorización</button>
+      <button id="cancelCreditBtn" type="button" hidden>Cancelar solicitud y editar</button>
+    </section>
+    <button id="createInvoiceBtn" onclick="createInvoiceWithApprovals()">Crear Factura 💵</button>
 
+    </fieldset>
+    <section aria-label="Mis solicitudes de crédito">
+      <h3>Mis solicitudes de crédito</h3>
+      <button id="refreshRequestsBtn" type="button">Actualizar solicitudes</button>
+      <div id="myCreditRequests" aria-live="polite">Cargando solicitudes…</div>
+    </section>
+    <section aria-label="Mis solicitudes de descuento">
+      <h3>Mis solicitudes de descuento</h3>
+      <button id="refreshDiscountRequestsBtn" type="button">Actualizar solicitudes de descuento</button>
+      <div id="myDiscountRequests" aria-live="polite">Cargando solicitudes…</div>
+    </section>
     <!-- Sección para mostrar la factura creada (en la página principal) -->
     <div id="invoiceDisplay" style="display:none;">
       <h2>Factura Generada</h2>
@@ -389,11 +459,19 @@
         <!-- Aquí se listan las facturas -->
       </tbody>
     </table>
+    <section aria-label="Mis solicitudes de anulación" style="margin-top:24px">
+      <h3>Mis solicitudes de anulación</h3>
+      <button id="refreshVoidRequestsBtn" type="button">Actualizar solicitudes de anulación</button>
+      <div id="myVoidRequests" aria-live="polite">Cargando solicitudes…</div>
+    </section>
   </div>
 
   <script>
     // Inicializar Firestore
     const db = firebase.firestore();
+    const exchangeRateDisplay = ExchangeRateDisplay.create(db);
+    let currentExchangeRate = null;
+    window.exchangeRateReadyForBilling = false;
     let invoiceTotal = 0;
     const clientCreditConfigMap = {};
     let invoicesFiltered = false;
@@ -411,6 +489,34 @@
 
     function normalizeMoney(value) {
       return Number((Number(value) || 0).toFixed(2));
+    }
+
+    function invoiceCordobaSummary(invoice, exchange) {
+      if (!exchange) return '<tr><td colspan="5" style="text-align:right;color:#b42318;"><strong>Equivalente en córdobas:</strong> Sin tasa disponible</td></tr>';
+      return `<tr class="cordoba-total-row">
+        <td colspan="4" style="text-align:right;"><strong>Equivalente en córdobas (C$${Number(exchange.tasa).toFixed(6)} por US$1):</strong></td>
+        <td><strong>C$${Number(exchange.totalCordobas).toFixed(2)}</strong></td>
+      </tr>`;
+    }
+
+    async function refreshBillingExchangeRate() {
+      const status = document.getElementById('exchangeRateStatus');
+      const button = document.getElementById('refreshExchangeRateBtn');
+      button.disabled = true;
+      status.textContent = 'Consultando la tasa de cambio del día...';
+      currentExchangeRate = null;
+      window.exchangeRateReadyForBilling = false;
+      try {
+        currentExchangeRate = await exchangeRateDisplay.resolveDay(ExchangeRatePolicy.day(new Date()), true);
+        window.exchangeRateReadyForBilling = true;
+        status.textContent = `Tasa vigente: C$${Number(currentExchangeRate.tasa).toFixed(6)} por US$1 (${currentExchangeRate.fechaInicio} al ${currentExchangeRate.fechaFin}).`;
+      } catch (error) {
+        status.textContent = error.message + ' No se podrán emitir facturas.';
+      } finally {
+        button.disabled = false;
+        recalculateInvoice();
+        if (typeof renderCreditGate === 'function') renderCreditGate();
+      }
     }
 
     function clearInvoicesTable(message = "Use los filtros para consultar facturas.") {
@@ -527,6 +633,11 @@
           alert("El IMEI no se encontró en inventario 😬");
           return;
         }
+        if (querySnapshot.size > 1) {
+          const references = querySnapshot.docs.map(result => `${result.id} → ${result.data().articleId || 'sin artículo'}`).join(', ');
+          alert(`El IMEI ${scannedImei} está duplicado en inventario (${references}). Corrija la asociación antes de facturarlo.`);
+          return;
+        }
         // Tomamos el primer documento encontrado
         const doc = querySnapshot.docs[0];
         const imeiData = doc.data();
@@ -547,6 +658,7 @@
             modelo: articleData.modelo,
             imei: scannedImei,
             precioVenta: articleData.precioVenta || 0,
+            precioLista: articleData.precioVenta || 0,
             imeiDocId: doc.id,
             imeiDocData: imeiData,
             discount: 0,
@@ -587,29 +699,10 @@
         articleCell.textContent = `${item.marca} ${item.modelo} - IMEI: ${item.imei}`;
         row.appendChild(articleCell);
 
-        // Columna Precio Venta (editable)
+        // Precio de lista. Los descuentos se solicitan por artículo después de guardar los IMEI.
         const priceCell = document.createElement('td');
-        const priceInput = document.createElement('input');
-        priceInput.type = 'number';
-        priceInput.value = item.precioVenta;
-        priceInput.addEventListener('input', function() {
-          item.precioVenta = parseFloat(priceInput.value) || 0;
-          recalcPreviewRow(item, row);
-        });
-        priceCell.appendChild(priceInput);
+        priceCell.textContent = Number(item.precioLista ?? item.precioVenta).toFixed(2);
         row.appendChild(priceCell);
-
-        // Columna Descuento (editable)
-        const discountCell = document.createElement('td');
-        const discountInput = document.createElement('input');
-        discountInput.type = 'number';
-        discountInput.value = item.discount;
-        discountInput.addEventListener('input', function() {
-          item.discount = parseFloat(discountInput.value) || 0;
-          recalcPreviewRow(item, row);
-        });
-        discountCell.appendChild(discountInput);
-        row.appendChild(discountCell);
 
         // Columna Total (calculado)
         const totalCell = document.createElement('td');
@@ -634,16 +727,12 @@
 
     // Calcula el total de un item en previsualización
     function calculateItemTotal(item) {
-      let total = item.precioVenta;
-      if(item.discount > 0) {
-        total -= (total * item.discount / 100);
-      }
-      return total;
+      return Number(item.precioVenta) || 0;
     }
 
     // Recalcula la fila de previsualización y actualiza el total
     function recalcPreviewRow(item, row) {
-      const totalCell = row.children[3];
+      const totalCell = row.children[2];
       totalCell.textContent = calculateItemTotal(item).toFixed(2);
       recalcPreviewTotal();
       updatePreviewImeiCount();
@@ -662,6 +751,7 @@
     function removeInvoicePreviewItem(index) {
       invoicePreviewItems.splice(index, 1);
       updateInvoicePreviewTable();
+      window.refreshArticleDiscounts?.();
     }
 
     // Transfiere los items de previsualización a la tabla de items de factura
@@ -694,19 +784,26 @@
         qtyCell.appendChild(qtyInput);
         row.appendChild(qtyCell);
 
-        // Columna Precio Venta (editable)
+        // Precio por IMEI, administrado desde la tabla agrupada por artículo.
         const priceCell = document.createElement('td');
         const priceInput = document.createElement('input');
         priceInput.type = 'number';
-        priceInput.value = item.precioVenta;
+        const effectivePrice = Number(item.precioVenta || 0) * (1 - Number(item.discount || 0) / 100);
+        item.precioLista = Number(item.precioLista ?? item.precioVenta ?? effectivePrice);
+        item.precioVenta = effectivePrice;
+        item.discount = 0;
+        priceInput.value = effectivePrice.toFixed(2);
+        priceInput.disabled = true;
         priceCell.appendChild(priceInput);
         row.appendChild(priceCell);
 
-        // Columna Descuento (editable)
+        // Campo técnico conservado en cero para compatibilidad con facturas históricas.
         const discountCell = document.createElement('td');
+        discountCell.hidden = true;
         const discountInput = document.createElement('input');
         discountInput.type = 'number';
-        discountInput.value = item.discount;
+        discountInput.value = 0;
+        discountInput.disabled = true;
         discountCell.appendChild(discountInput);
         row.appendChild(discountCell);
 
@@ -714,18 +811,11 @@
         const totalCell = document.createElement('td');
         const recalcRow = function() {
           const price = parseFloat(priceInput.value) || 0;
-          const discount = parseFloat(discountInput.value) || 0;
-          let total = price;
-          if(discount > 0) {
-            total -= (total * discount / 100);
-          }
-          totalCell.textContent = total.toFixed(2);
+          totalCell.textContent = price.toFixed(2);
           recalculateInvoice();
         };
         recalcRow();
-        [priceInput, discountInput].forEach(input => {
-          input.addEventListener('input', recalcRow);
-        });
+        priceInput.addEventListener('input', recalcRow);
         row.appendChild(totalCell);
 
         // Columna Acciones (Eliminar fila)
@@ -735,6 +825,7 @@
         delBtn.onclick = function() {
           tbody.removeChild(row);
           recalculateInvoice();
+          window.refreshArticleDiscounts?.();
         };
         actionsCell.appendChild(delBtn);
         row.appendChild(actionsCell);
@@ -745,6 +836,7 @@
       invoicePreviewItems = [];
       updateInvoicePreviewTable();
       recalculateInvoice();
+      window.refreshArticleDiscounts?.();
     }
 
     // Recalcular total de factura (suma de los items en la tabla de factura)
@@ -760,6 +852,9 @@
       const shipping = parseFloat(document.getElementById('shippingAmount').value) || 0;
       invoiceTotal = total + shipping;
       document.getElementById('invoiceTotal').textContent = invoiceTotal.toFixed(2);
+      document.getElementById('invoiceTotalCordobas').textContent = currentExchangeRate
+        ? ExchangeRatePolicy.cordobas(invoiceTotal, currentExchangeRate.tasa).toFixed(2)
+        : '--';
 
     }
 
@@ -776,155 +871,7 @@
       return `${yyyy}${mm}${dd}-${hh}${min}${ss}-${random}`;
     }
 
-    let creatingInvoice = false;
-    // Crear factura y guardar en Firestore (eliminando IMEIs usados)
-    function createInvoice() {
-
-      const currentUser = JSON.parse(sessionStorage.getItem('currentUser') || 'null');
-      if (!currentUser) {
-          alert('Sesión expirada, volvé a iniciar.');
-          window.location.href='index.html'; 
-      }
-
-      if (creatingInvoice) return; // 🛑 Bloqueo si ya está en proceso
-      creatingInvoice = true;
-      const btn = document.getElementById("createInvoiceBtn");
-      btn.disabled = true;
-      btn.innerText = "Creando factura...";
-      
-      const clientId = document.getElementById('clientSelect').value;
-      const route = document.getElementById('invoiceRoute').value;
-      const currency = "N/A";//document.getElementById('currencySelect').value;
-      const shipping = parseFloat(document.getElementById('shippingAmount').value) || 0;
-
-      let paymentType = document.getElementById('paymentType').value;
-      let paymentMethod;
-      let diasCreditoFactura = 0;
-      if (paymentType === "Transferencia") {
-        let bank = document.getElementById('bankSelect').value;
-        let bankReference = document.getElementById('bankReference').value;
-        paymentMethod = `Transferencia - Banco: ${bank} (#Ref: ${bankReference})`;
-      } else if (paymentType === "Credito") {
-        const creditConfig = getSelectedClientCreditConfig();
-        const diasCredito = Number(creditConfig.diasCredito || 0);
-        if (!creditConfig.clienteCredito || !diasCredito) {
-          alert("El cliente seleccionado no tiene crédito configurado.");
-          creatingInvoice = false;
-          btn.disabled = false;
-          btn.innerText = "Crear Factura 💵";
-          renderPaymentOptions();
-          return;
-        }
-        diasCreditoFactura = diasCredito;
-        paymentMethod = `Crédito a ${diasCredito} días`;
-      } else {
-        paymentMethod = "Efectivo";
-      }
-
-      const items = [];
-      const rows = document.querySelectorAll('#invoiceItemsTable tbody tr');
-      rows.forEach(row => {
-        const articleSelectElem = row.children[0].querySelector('select');
-        const quantity = parseFloat(row.children[1].querySelector('input').value) || 1;
-        const price = parseFloat(row.children[2].querySelector('input').value) || 0;
-        const discount = parseFloat(row.children[3].querySelector('input').value) || 0;
-        const total = parseFloat(row.children[4].textContent) || 0;
-
-        if (!articleSelectElem.value) return;
-        if (total <= 0) return;
-
-        const parsedValue = JSON.parse(articleSelectElem.value);
-        const brand = parsedValue.marca;
-        const model = parsedValue.modelo;
-        const imei = parsedValue.imei;
-        const articleId = parsedValue.articleId;
-        const imeiDocId = parsedValue.imeiDocId;
-
-        const imeiDocData = {
-          ...(parsedValue.imeiDocData || {}),
-          articleId: articleId,
-          imei: imei,
-          proveedorId: parsedValue.proveedorId || parsedValue.imeiDocData?.proveedorId || null
-        };
-
-        items.push({
-          articleId,
-          brand,
-          model,
-          imei,
-          imeiDocId,
-          imeiDocData,
-          quantity,
-          price,
-          discount,
-          total,
-          costo_compra: parsedValue.costo_compra || 0,
-          proveedorId: parsedValue.proveedorId || null
-        });
-      });
-
-      const now = new Date();
-      const yyyy = now.getFullYear();
-      const mm = String(now.getMonth() + 1).padStart(2, '0');
-      const dd = String(now.getDate()).padStart(2, '0');
-      const fechaStr = `${yyyy}-${mm}-${dd}`;
-
-      // 🚨 IMPORTANTE: Guardar "saldo" en la factura igual a "invoiceTotal"
-      // para manejar pagos parciales
-      const consecutivo = generarConsecutivoFactura();
-      const invoice = {
-        clientId,
-        route,
-        currency,
-        paymentType,
-        paymentMethod,
-        diasCredito: diasCreditoFactura,
-        items,
-        shipping,
-        total: invoiceTotal,
-        fecha: now,
-        fechaStr,
-        anulada: false,
-        consecutivo: consecutivo,
-        saldo: invoiceTotal,
-        usuario: {
-          username: currentUser.username,
-          fullName: currentUser.fullName
-        }
-      };
-
-      db.collection("facturas").add(invoice).then((docRef) => {
-        alert("¡Factura creada con éxito! 🎉");
-
-        // Eliminar los IMEIs seleccionados (si tienen imeiDocId)
-        items.forEach(item => {
-          if (item.imeiDocId) {
-            db.collection("Articulos_X_IMEI").doc(item.imeiDocId).delete()
-              .then(() => console.log(`IMEI doc ${item.imeiDocId} eliminado de Articulos_X_IMEI`))
-              .catch(err => console.error("Error al eliminar IMEI doc:", err));
-          }
-        });
-
-        displayInvoice(docRef.id, invoice);
-
-        creatingInvoice = false;
-        btn.disabled = false;
-        btn.innerText = "Crear Factura 💵";
-        
-        refreshFilteredInvoices();
-        document.querySelector('#invoiceItemsTable tbody').innerHTML = '';
-        document.getElementById('invoiceTotal').textContent = "0.00";
-        document.getElementById('shippingAmount').value = "0";
-      }).catch((error) => {
-        
-        creatingInvoice = false;
-        btn.disabled = false;
-        btn.innerText = "Crear Factura 💵";
-        alert("Error al crear factura: " + error.message);
-        console.error("Error al crear factura: ", error);
-        
-      });
-    }
+    // Emisión y autorización puntual: billing-credit.js
 
     function renderInvoiceHeader(invoiceId, consecutivo, ruta, usuario) {
       return `
@@ -935,7 +882,7 @@
                  style="width: 100%; height: auto; border-radius: 10px; box-shadow: 0 0 5px rgba(0,0,0,0.1);" />
           </div>
           <div style="flex: 1; text-align: left; padding-left: 20px;">
-            <h2 style="margin: 0 0 5px 0;">Factura - ${invoiceId}</h2>
+            <h2 style="margin: 0 0 5px 0;">Orden de despacho - ${invoiceId}</h2>
             <p style="margin: 5px 0;"><strong>Consecutivo:</strong> ${consecutivo || 'N/A'}</p>
             <p style="margin: 5px 0;"><!--<strong>Ruta de la Factura:</strong> ${ruta || 'N/A'}--><strong>Atendido por:</strong>${usuario?.fullName || usuario?.username || 'Administrador'}</p>
           </div>
@@ -946,10 +893,13 @@
 
     // Mostrar factura generada (en la parte principal)
     function displayInvoice(invoiceId, invoice) {
-      db.collection("clientes").doc(invoice.clientId).get().then((doc) => {
+      Promise.all([
+        db.collection("clientes").doc(invoice.clientId).get(),
+        exchangeRateDisplay.resolveInvoice(invoice)
+      ]).then(([doc, exchange]) => {
         const client = doc.data();
         window.__currentInvoiceItems = invoice.items; 
-        let currencySymbol = invoice.currency === 'CORD' ? 'C$' : '$';
+        let currencySymbol = '$';
         const nombreUsuario = invoice.usuario || "Administrador";
         const invoiceHTML = `
           ${renderInvoiceHeader(invoiceId, invoice.consecutivo, invoice.route, nombreUsuario)}
@@ -999,6 +949,7 @@
                 <td colspan="3" style="text-align: right;"><strong>Total a Pagar:</strong></td>
                 <td><strong>${currencySymbol}${invoice.total.toFixed(2)}</strong></td>
               </tr>
+              ${invoiceCordobaSummary(invoice, exchange)}
             </table>
             <div class="signature">
               <p>_______________________</p>
@@ -1009,7 +960,8 @@
         document.getElementById('invoiceContainer').innerHTML = invoiceHTML;
         document.getElementById('invoiceDisplay').style.display = 'block';
       }).catch((error) => {
-        console.error("Error al obtener datos del cliente: ", error);
+        console.error("Error al mostrar la factura: ", error);
+        alert('No se pudo mostrar la factura: ' + error.message);
       });
     }
 
@@ -1051,7 +1003,7 @@
             <td>${status}</td>
             <td>
               <button onclick="viewInvoiceDetail('${doc.id}')">Ver</button>
-              ${invoice.anulada ? "" : `<button onclick="anularInvoice('${doc.id}')">ANULAR</button>`}
+              ${invoice.anulada ? "" : `<button onclick="anularInvoice('${doc.id}')">SOLICITAR ANULACIÓN</button>`}
             </td>
           `;
           tbody.appendChild(row);
@@ -1059,60 +1011,6 @@
       }).catch((error) => {
         console.error("Error al cargar facturas: ", error);
       });
-    }
-
-    // Anular factura y restaurar IMEIs
-    function anularInvoice(invoiceId) {
-      if (confirm("¿Está seguro de ANULAR la factura?")) {
-        let invoiceData = null;
-        db.collection("facturas").doc(invoiceId).get()
-          .then(docSnap => {
-            if (!docSnap.exists) {
-              throw new Error("La factura no existe.");
-            }
-            invoiceData = docSnap.data();
-            return db.collection("facturas").doc(invoiceId).update({ anulada: true });
-          })
-          .then(() => {
-            const items = invoiceData.items || [];
-            const promises = [];
-            items.forEach(item => {
-                console.log("Procesando item:", item); // 🔍 Muestra todo el item
-              
-                if (item.imei && item.articleId) {
-                  const imeiDoc = {
-                    imei: item.imei,
-                    articleId: item.articleId,
-                    proveedorId: item.proveedorId || null
-                  };
-              
-                  // 🔍 Mostrar el contenido a insertar
-                  console.log("Preparando restauración:", imeiDoc);
-              
-                  // Podés usar el imei como ID si lo manejás así en Firestore
-                  const newDocRef = db.collection("Articulos_X_IMEI").doc(item.imei);
-                  const promise = newDocRef.set(imeiDoc)
-                    .then(() => console.log(`✅ IMEI ${item.imei} restaurado correctamente`))
-                    .catch(err => console.error(`❌ Error al restaurar IMEI ${item.imei}`, err));
-              
-                  promises.push(promise);
-                } else {
-                  console.warn("⚠️ Item ignorado por falta de imei o articleId:", item);
-                }
-              });
-              
-              console.log("Total de operaciones push a promises:", promises.length);
-            
-            return Promise.all(promises);
-          })
-          .then(() => {
-            alert("Factura ANULADA con éxito. IMEIs restaurados.");
-            refreshFilteredInvoices();
-          })
-          .catch((error) => {
-            console.error("Error al anular factura:", error);
-          });
-      }
     }
 
     function renderInvoiceEditPanel(invoiceId, invoice) {
@@ -1217,6 +1115,9 @@
             items: newItems,
             total: newTotal,
             saldo: newSaldo,
+            ...(Number(invoice.tipoCambio) > 0
+              ? { totalCordobas: ExchangeRatePolicy.cordobas(newTotal, invoice.tipoCambio) }
+              : {}),
             updatedAt: new Date()
           });
         });
@@ -1224,7 +1125,6 @@
         alert("Item removido de la factura y devuelto al inventario.");
         await viewInvoiceDetail(invoiceId);
         refreshFilteredInvoices();
-        loadCreditInvoicesForAbonos();
       } catch (error) {
         console.error("Error removiendo item de factura:", error);
         alert("No se pudo remover el item: " + error.message);
@@ -1295,7 +1195,7 @@
               <td>${status}</td>
               <td>
                 <button onclick="viewInvoiceDetail('${doc.id}')">Ver</button>
-                ${invoice.anulada ? "" : `<button onclick="anularInvoice('${doc.id}')">ANULAR</button>`}
+                ${invoice.anulada ? "" : `<button onclick="anularInvoice('${doc.id}')">SOLICITAR ANULACIÓN</button>`}
               </td>
             `;
             tbody.appendChild(row);
@@ -1316,10 +1216,13 @@
         if(doc.exists) {
           const invoice = doc.data();
           window.__currentInvoiceItems = invoice.items;
-          db.collection("clientes").doc(invoice.clientId).get().then((clientDoc) => {
+          return Promise.all([
+            db.collection("clientes").doc(invoice.clientId).get(),
+            exchangeRateDisplay.resolveInvoice(invoice)
+          ]).then(([clientDoc, exchange]) => {
             const client = clientDoc.data();
-            let currencySymbol = invoice.currency === 'CORD' ? 'C$' : '$';
-            let currencyText = invoice.currency === 'CORD' ? 'Córdobas (C$)' : 'Dólares ($)';
+            let currencySymbol = '$';
+            let currencyText = 'Dólares ($)';
 
             // Mostrar "ANULADA" si es true
             let invoiceStatus = invoice.anulada 
@@ -1387,6 +1290,7 @@
                     <td colspan="3" style="text-align: right;"><strong>Total a Pagar:</strong></td>
                     <td><strong>${currencySymbol}${invoice.total.toFixed(2)}</strong></td>
                   </tr>
+                  ${invoiceCordobaSummary(invoice, exchange)}
                 </table>
                 <div class="signature">
                   <p>_______________________</p>
@@ -1420,7 +1324,7 @@
         <!DOCTYPE html>
         <html>
         <head>
-          <title>Imprimir Factura</title>
+          <title>Imprimir Orden de despacho</title>
           <style>
             /* Estilos básicos para la impresión del modal */
             body {
@@ -1455,6 +1359,9 @@
               margin-bottom: 20px;
             }
             .invoice-edit-panel {
+              display: none !important;
+            }
+            .invoice-modal-actions {
               display: none !important;
             }
           </style>
@@ -1492,8 +1399,8 @@
         return;
       }
 
-      const filename = `factura-${consecutivo || invoiceId}.png`;
-      const text = `Factura ${consecutivo || invoiceId}`;
+      const filename = `orden-de-despacho-${consecutivo || invoiceId}.png`;
+      const text = `Orden de despacho ${consecutivo || invoiceId}`;
 
       try {
         invoiceNode.classList.add('sharing-invoice');
@@ -1539,7 +1446,7 @@
       }
   
       const textParts = [];
-      textParts.push("[C]<b>Factura</b>\n");
+      textParts.push("[C]<b>Orden de despacho</b>\n");
   
       // Extraer detalles del cliente y factura
       const tdElements = modal.querySelectorAll('.details-table td');
@@ -1600,7 +1507,7 @@
     
         const textParts = [];
         // 2) Título centrado
-        textParts.push("[C]<b>Factura</b>\n");
+        textParts.push("[C]<b>Orden de despacho</b>\n");
     
         // 3) Detalles de cliente/factura (tabla .details-table)
         modal.querySelectorAll('.details-table td').forEach(td => {
@@ -1641,8 +1548,10 @@
           const totalValue = tds[tds.length - 1].innerText.trim();
           textParts.push("[C]------------------------------");
           textParts.push(`[C]<b>Total: ${totalValue}</b>`);
-          textParts.push("[C]==============================");
         }
+        const cordobaRow = modal.querySelector('.cordoba-total-row');
+        if (cordobaRow) textParts.push(`[C]<b>${cordobaRow.innerText.trim()}</b>`);
+        textParts.push("[C]==============================");
     
         // 6) Firma
         textParts.push("\n[Firma del Cliente]\n\n\n");
@@ -1666,230 +1575,14 @@
       document.getElementById('invoiceModal').style.display = 'none';
     }
 
-    // ******************************************************************
-    // SECCIÓN DE ABONOS COMO SUBCOLECCIÓN DE FACTURAS
-    // ******************************************************************
-
-    // Cargar facturas de crédito pendientes (saldo > 0) para el cliente seleccionado
-    async function loadCreditInvoicesForAbonos() {
-      const clientId = document.getElementById('abonoClientSelect').value;
-      const abonoInvoiceSelect = document.getElementById('abonoInvoiceSelect');
-      abonoInvoiceSelect.innerHTML = '';
-
-      try {
-        // Filtrar facturas de este cliente con paymentType="Credito" y no anuladas
-        const querySnap = await db.collection("facturas")
-          .where("clientId", "==", clientId)
-          .where("paymentType", "==", "Credito")
-          .where("anulada", "==", false)
-          .orderBy("fecha", "asc")
-          .get();
-
-        querySnap.forEach((docFact) => {
-          const factData = docFact.data();
-          
-          /*// Verificamos si el saldo > 0
-          const saldo = factData.saldo !== undefined ? factData.saldo : factData.total;
-          if (saldo > 0) {
-            const opt = document.createElement('option');
-            opt.value = docFact.id;
-            opt.textContent = `Factura: ${docFact.id} - Saldo: C$${saldo.toFixed(2)}`;*/
-
-          // Verificamos el saldo: si el campo 'saldo' existe, se usa; si no, se usa 'total'
-          const saldo = factData.saldo !== undefined ? factData.saldo : factData.total;
-          if (saldo > 0) {
-            const opt = document.createElement('option');
-            opt.value = docFact.id;
-            opt.textContent = `Factura: ${docFact.id} - Saldo: C$${saldo.toFixed(2)}`;
-            // Guardamos el saldo pendiente en un atributo data-saldo
-            opt.dataset.saldo = saldo;
-            abonoInvoiceSelect.appendChild(opt);
-          }
-          
-        });
-
-        // Si solo hay una factura, se dispara automáticamente la función para actualizar el monto
-        if (abonoInvoiceSelect.options.length === 1) {
-          updateAbonoAmount();
-        }
-        
-        
-      } catch (error) {
-        console.error("Error al cargar facturas de crédito:", error);
-      }
-    }
-
-    function updateAbonoAmount() {
-      const abonoInvoiceSelect = document.getElementById('abonoInvoiceSelect');
-      const selectedOption = abonoInvoiceSelect.options[abonoInvoiceSelect.selectedIndex];
-      if (selectedOption && selectedOption.dataset.saldo) {
-        // Establece el input con el saldo pendiente
-        document.getElementById('abonoAmount').value = parseFloat(selectedOption.dataset.saldo).toFixed(2);
-      } else {
-        document.getElementById('abonoAmount').value = "";
-      }
-    }
-
-
-    // Registrar Abono usando una transacción
-    async function registerAbono() {
-      const clientId = document.getElementById('abonoClientSelect').value;
-      const invoiceId = document.getElementById('abonoInvoiceSelect').value;
-      const abonoAmountInput = document.getElementById('abonoAmount');
-      const route = document.getElementById('abonoRoute').value;
-
-      if (!clientId || !invoiceId) {
-        alert("Debes seleccionar cliente y factura primero. 😬");
-        return;
-      }
-
-      let abonoAmount = parseFloat(abonoAmountInput.value);
-      if (isNaN(abonoAmount) || abonoAmount <= 0) {
-        alert("Monto de abono inválido. 😬");
-        return;
-      }
-
-      try {
-        await db.runTransaction(async (transaction) => {
-          const invoiceRef = db.collection("facturas").doc(invoiceId);
-          const invoiceDoc = await transaction.get(invoiceRef);
-
-          if (!invoiceDoc.exists) {
-            throw new Error("La factura no existe.");
-          }
-          const factData = invoiceDoc.data();
-          const currentSaldo = factData.saldo !== undefined ? factData.saldo : factData.total;
-
-          if (currentSaldo <= 0) {
-            throw new Error("La factura ya está pagada o saldo en cero.");
-          }
-          if (abonoAmount > currentSaldo) {
-            throw new Error(`El abono excede el saldo pendiente (C$${currentSaldo.toFixed(2)}).`);
-          }
-
-          // Nuevo saldo
-          const newSaldo = currentSaldo - abonoAmount;
-          transaction.update(invoiceRef, { saldo: newSaldo });
-
-          // Generar referencia única
-          const reference = generateReference();
-          const dateTime = new Date();
-
-          // Crear doc de abono en la subcolección
-          const abonoRef = invoiceRef.collection("abonos").doc();
-          transaction.set(abonoRef, {
-            clientId: clientId,
-            amount: abonoAmount,
-            pendingBalance: newSaldo,
-            reference: reference,
-            dateTime: dateTime,
-            route: route
-          });
-        });
-
-        alert("Abono registrado con éxito. 🎉");
-        // Mostrar el recibo de abono
-        // Obtenemos la factura para mostrar datos en el recibo
-        const factDocSnap = await db.collection("facturas").doc(invoiceId).get();
-        if (!factDocSnap.exists) {
-          console.error("No se encontró la factura tras registrar el abono.");
-          return;
-        }
-        const facturaData = factDocSnap.data();
-        const newSaldo = facturaData.saldo || 0;
-        const abono = abonoAmount;
-        showAbonoReceipt({
-          invoiceId,
-          abono,
-          saldoPendiente: newSaldo,
-          fecha: new Date(),
-          route
-        }, facturaData);
-
-        // Recargar facturas pendientes
-        loadCreditInvoicesForAbonos();
-      } catch (error) {
-        console.error("Error al registrar abono:", error);
-        alert("Ocurrió un error al registrar el abono: " + error.message);
-      }
-    }
-
-    // Mostrar Recibo de Abono en pantalla
-    function showAbonoReceipt({invoiceId, abono, saldoPendiente, fecha, route}, facturaData) {
-      const container = document.getElementById('abonoReceiptContainer');
-      const receiptDiv = document.getElementById('abonoReceipt');
-
-      const originalTotal = parseFloat(facturaData.total).toFixed(2);
-      const abonoStr = parseFloat(abono).toFixed(2);
-      const balanceStr = parseFloat(saldoPendiente).toFixed(2);
-      const fechaStr = fecha.toLocaleString();
-
-      const html = `
-        <h3 style="text-align:center;">Recibo de Abono</h3>
-        <p><strong>Fecha y Hora:</strong> ${fechaStr}</p>
-        <p><strong>Ruta:</strong> ${route}</p>
-        <p><strong>Moneda:</strong> Córdobas (C$)</p>
-        <hr>
-        <p><strong>Factura #:</strong> ${invoiceId}</p>
-        <p><strong>Monto Original de la Factura:</strong> C$${originalTotal}</p>
-        <p><strong>Monto Abonado:</strong> C$${abonoStr}</p>
-        <p><strong>Balance Pendiente:</strong> C$${balanceStr}</p>
-      `;
-
-      receiptDiv.innerHTML = html;
-      container.style.display = 'block';
-    }
-
-    // Imprimir SOLO el recibo de abono
-    function printAbonoReceipt() {
-      const printContents = document.getElementById('abonoReceipt').innerHTML;
-      const printWindow = window.open('', '_blank', 'width=800,height=600');
-      printWindow.document.write(`
-        <html>
-          <head>
-            <title>Imprimir Recibo de Abono</title>
-            <style>
-              body { font-family: Arial, sans-serif; margin: 20px; padding: 20px; }
-              h3 { text-align: center; }
-              hr { margin: 10px 0; }
-            </style>
-          </head>
-          <body>
-            ${printContents}
-          </body>
-        </html>
-      `);
-      printWindow.document.close();
-      printWindow.focus();
-      printWindow.print();
-      printWindow.close();
-    }
-
-    // Cancelar abono (limpia campos)
-    function cancelAbono() {
-      document.getElementById('abonoAmount').value = '';
-      document.getElementById('abonoInvoiceSelect').innerHTML = '';
-      document.getElementById('abonoReceiptContainer').style.display = 'none';
-    }
-
-    // Generar la referencia (yyyyMMddHHmmss)
-    function generateReference() {
-      const now = new Date();
-      const yyyy = now.getFullYear();
-      const mm = String(now.getMonth() + 1).padStart(2, '0');
-      const dd = String(now.getDate()).padStart(2, '0');
-      const hh = String(now.getHours()).padStart(2, '0');
-      const min = String(now.getMinutes()).padStart(2, '0');
-      const ss = String(now.getSeconds()).padStart(2, '0');
-      return `${yyyy}${mm}${dd}${hh}${min}${ss}`;
-    }
-
     // Inicializar la página
     window.onload = function() {
-      loadClients();          // Para facturación
+      window.billingClientsReady = loadClients(); // Para facturación y recuperación de solicitudes
+      window.billingExchangeRateReady = refreshBillingExchangeRate();
       clearInvoicesTable();   // El listado solo se muestra al filtrar
       $('#clientSelect').select2(); // 🪄 Activar Select2
       loadClientsFilter();
+      document.getElementById('refreshExchangeRateBtn').onclick = refreshBillingExchangeRate;
       
     };
 
@@ -1935,7 +1628,7 @@
     });
   }*/
   function loadClients() {
-      db.collection("clientes").get().then((querySnapshot) => {
+      return db.collection("clientes").get().then((querySnapshot) => {
     const select = document.getElementById("clientSelect");
     select.innerHTML = '';
     Object.keys(clientCreditConfigMap).forEach(key => delete clientCreditConfigMap[key]);
@@ -2005,6 +1698,10 @@
  
   </script>
 
+  <script src="./billing-credit.js"></script>
+  <script src="./billing-void.js"></script>
+  <script src="./billing-discount.js"></script>
+  <script src="./billing-draft.js"></script>
   <script type="module">
     import {requireAccess} from './auth.js';
     requireAccess('facturas');  
@@ -2019,5 +1716,18 @@
       </div>
     </div>
   </div>
+  <dialog id="voidRequestDialog" style="max-width:560px;width:calc(100% - 40px);border:0;border-radius:8px;padding:24px;box-shadow:0 8px 30px rgba(0,0,0,.3)">
+    <form method="dialog" id="voidRequestForm">
+      <h2>Solicitar anulación de factura</h2>
+      <p id="voidInvoiceInfo"></p>
+      <label for="voidReason">Motivo de la anulación:</label>
+      <textarea id="voidReason" maxlength="2000" required style="width:100%;box-sizing:border-box;min-height:100px"></textarea>
+      <p id="voidRequestError" role="status" style="color:#a00"></p>
+      <div style="display:flex;gap:10px;justify-content:flex-end">
+        <button id="closeVoidDialog" type="button">Volver</button>
+        <button id="submitVoidRequest" type="submit">Enviar solicitud</button>
+      </div>
+    </form>
+  </dialog>
 </body>
 </html>

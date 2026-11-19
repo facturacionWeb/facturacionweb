@@ -18,7 +18,8 @@
   <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
   <link href="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/css/select2.min.css" rel="stylesheet"/>
   <script src="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.4/dist/jspdf.plugin.autotable.min.js"></script>
 
   <style>
   /* ====== ESTILOS BASE ====== */
@@ -72,6 +73,16 @@
   .statement-options input{width:auto;margin:0}
   .sharing-statement .report-actions{display:none!important}
   .currency-pair{white-space:nowrap;line-height:1.5}
+  .accounting-note{color:#536779;margin:-4px 0 12px;text-align:center}
+  .accounting-table-wrapper{overflow-x:auto}
+  #movementTable{min-width:760px}
+  #movementTable td:nth-child(1),#movementTable td:nth-child(2){white-space:nowrap}
+  #movementTable td:nth-child(4),#movementTable td:nth-child(5),#movementTable td:nth-child(6){text-align:right;white-space:nowrap}
+  #movementTable .charge-value{color:#9b2c2c;font-weight:700}
+  #movementTable .payment-value{color:#18794e;font-weight:700}
+  #movementTable .balance-value{font-weight:700}
+  .invoice-detail-section{margin-top:24px;border-top:1px solid #d7e0e8;padding-top:10px}
+  .invoice-detail-section summary{cursor:pointer;font-weight:700;color:#1d3b55;padding:8px 0}
 
    @media print {
     /* Oculta todo menos el reporte */
@@ -89,6 +100,7 @@
       top: 0;
       width: 100%;
     }
+    #movementTable{min-width:0}
 
     /* 🔥 Reset colores para impresión */
     #reportSection tr,
@@ -132,17 +144,32 @@
         </p>
       </div>
 
-      <h3>Detalle del Estado de Cuenta</h3>
-      <table id="reportTable">
-        <thead>
-          <tr>
-            <th>Fecha Emisión</th><th>Monto Original</th><th>Monto Pagado</th><th>Balance</th><th>Crédito</th><th>Días Restantes</th>
-          </tr>
-        </thead><tbody></tbody>
-      </table>
+      <h3>Movimientos de la cuenta</h3>
+      <p class="accounting-note">Los cargos aumentan la deuda y los abonos la disminuyen.</p>
+      <div class="accounting-table-wrapper">
+        <table id="movementTable">
+          <thead>
+            <tr>
+              <th>Fecha</th><th>Referencia</th><th>Descripción</th><th>Cargo ($)</th><th>Abono ($)</th><th>Saldo ($)</th>
+            </tr>
+          </thead><tbody></tbody>
+        </table>
+      </div>
+
+      <details class="invoice-detail-section" open>
+        <summary>Resumen por factura y vencimiento</summary>
+        <table id="reportTable">
+          <thead>
+            <tr>
+              <th>Fecha Emisión</th><th>Monto Original</th><th>Monto Pagado</th><th>Balance</th><th>Crédito</th><th>Días Restantes</th>
+            </tr>
+          </thead><tbody></tbody>
+        </table>
+      </details>
 
       <div class="report-actions">
         <button onclick="window.print()">Imprimir Reporte 🖨️</button>
+        <button id="downloadStatementPdfBtn" type="button">Descargar PDF</button>
         <button id="shareStatementBtn" type="button">Compartir por WhatsApp</button>
       </div>
     </div>
@@ -171,6 +198,11 @@ var db = firebase.firestore();
 const exchangeRateDisplay = ExchangeRateDisplay.create(db);
 let lastStatementClientName = '';
 let currentStatementItems = [];
+let currentStatementClient = null;
+let currentStatementMovements = [];
+let currentStatementTotals = { usd: 0, cordobas: 0 };
+let currentStatementGeneratedAt = null;
+let statementLogoPromise = null;
 
 /* ========= CONFIG / REGLAS ========= */
 // 👇 Umbral de "próxima a vencerse"
@@ -252,6 +284,113 @@ function getGroupRank(row){
   return 2;
 }
 
+function normalizeStatementMoney(value){
+  return Number((Number(value) || 0).toFixed(2));
+}
+
+function statementDate(value){
+  if(!value) return null;
+  if(typeof value.toDate === 'function') return value.toDate();
+  if(Number.isFinite(value.seconds)) return new Date(value.seconds * 1000);
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+function statementDateText(value, fallback='Sin fecha'){
+  const date=statementDate(value);
+  return date ? date.toLocaleDateString('es-NI',{timeZone:'America/Managua'}) : fallback;
+}
+
+function invoiceMovementTime(row){
+  try{
+    const day=CreditPolicy.emissionDay(row.inv);
+    return day ? Date.parse(day+'T00:00:00-06:00') : row.fechaEmisionMs;
+  }catch(_){
+    return row.fechaEmisionMs;
+  }
+}
+
+function buildStatementMovements(items){
+  const movements=[];
+  items.forEach(row=>{
+    const invoiceReference=row.inv.consecutivo || row.id;
+    const invoiceTime=invoiceMovementTime(row) || 0;
+    const invoiceAmount=normalizeStatementMoney(row.inv.total);
+    movements.push({
+      type:'cargo',
+      dateMs:invoiceTime,
+      dateText:row.fechaEmisionStr || statementDateText(row.fechaEmision),
+      reference:invoiceReference,
+      description:`Nueva venta a crédito${row.inv.diasCredito ? ` - ${row.inv.diasCredito} días` : ''}`,
+      charge:invoiceAmount,
+      payment:0,
+      order:0
+    });
+
+    let latestMovementTime=invoiceTime;
+    row.abonos.forEach((abono,index)=>{
+      const abonoDate=statementDate(abono.dateTime);
+      const dateMs=abonoDate ? abonoDate.getTime() : invoiceTime + index + 1;
+      latestMovementTime=Math.max(latestMovementTime,dateMs);
+      const method=abono.metodoPago ? ` - ${abono.metodoPago}` : '';
+      movements.push({
+        type:'abono',
+        dateMs,
+        dateText:abonoDate ? statementDateText(abonoDate) : row.fechaEmisionStr || 'Sin fecha',
+        reference:abono.consecutivoAbono || abono.reference || abono._docId || invoiceReference,
+        description:`Abono recibido${method}`,
+        charge:0,
+        payment:normalizeStatementMoney(abono.amount),
+        order:1
+      });
+    });
+
+    const recordedPayments=normalizeStatementMoney(row.montoPagado);
+    const expectedBalance=normalizeStatementMoney(invoiceAmount-recordedPayments);
+    const adjustment=normalizeStatementMoney(expectedBalance-row.saldo);
+    if(Math.abs(adjustment)>=0.01){
+      movements.push({
+        type:'ajuste',
+        dateMs:latestMovementTime+1,
+        dateText:latestMovementTime ? statementDateText(new Date(latestMovementTime)) : (row.fechaEmisionStr || statementDateText(row.fechaEmision)),
+        reference:invoiceReference,
+        description:'Ajuste de saldo registrado',
+        charge:adjustment<0 ? Math.abs(adjustment) : 0,
+        payment:adjustment>0 ? adjustment : 0,
+        order:2
+      });
+    }
+  });
+
+  movements.sort((a,b)=>a.dateMs-b.dateMs || a.order-b.order || String(a.reference).localeCompare(String(b.reference)));
+  let balance=0;
+  return movements.map(movement=>{
+    balance=normalizeStatementMoney(balance+movement.charge-movement.payment);
+    return {...movement,balance};
+  });
+}
+
+function renderAccountingMovements(items){
+  currentStatementMovements=buildStatementMovements(items);
+  const tbody=document.querySelector('#movementTable tbody');
+  tbody.innerHTML='';
+  currentStatementMovements.forEach(movement=>{
+    const tr=document.createElement('tr');
+    tr.innerHTML=`
+      <td>${escapeHtml(movement.dateText)}</td>
+      <td>${escapeHtml(movement.reference)}</td>
+      <td>${escapeHtml(movement.description)}</td>
+      <td class="charge-value">${movement.charge ? moneyUsd(movement.charge) : '—'}</td>
+      <td class="payment-value">${movement.payment ? moneyUsd(movement.payment) : '—'}</td>
+      <td class="balance-value">${moneyUsd(movement.balance)}</td>
+    `;
+    tbody.appendChild(tr);
+  });
+  if(!currentStatementMovements.length){
+    tbody.innerHTML='<tr><td colspan="6">No hay movimientos para mostrar.</td></tr>';
+  }
+}
+
 function renderStatementRows(){
   const showPaid=document.getElementById('showPaidInvoices').checked;
   const visibleItems=currentStatementItems
@@ -302,6 +441,8 @@ function renderStatementRows(){
   if(!visibleItems.length){
     tbody.innerHTML=`<tr><td colspan="6">${showPaid ? 'El cliente no tiene facturas de crédito.' : 'El cliente no tiene facturas pendientes.'}</td></tr>`;
   }
+  currentStatementTotals={usd:normalizeStatementMoney(totalDebtUsd),cordobas:normalizeStatementMoney(totalDebtCordobas)};
+  renderAccountingMovements(visibleItems);
   document.getElementById('totalDebtUsd').textContent=moneyUsd(totalDebtUsd);
   document.getElementById('totalDebtCordobas').textContent=moneyCordobas(totalDebtCordobas);
 }
@@ -312,11 +453,15 @@ async function generateReport(clientId){
     const cDoc=await db.collection("clientes").doc(clientId).get();
     if(cDoc.exists){
       const d=cDoc.data();
+      currentStatementClient={id:clientId,...d};
       clientName.textContent=d.nombreCliente||"N/A";
       storeName.textContent=d.nombreTienda||"N/A";
       clientAddress.textContent=d.direccion||"N/A";
       clientPhone.textContent=d.telefono||"N/A";
       lastStatementClientName=d.nombreCliente||d.nombreTienda||clientId;
+    }else{
+      currentStatementClient={id:clientId};
+      lastStatementClientName=clientId;
     }
 
     // ===== Facturas de crédito no anuladas =====
@@ -372,7 +517,8 @@ async function generateReport(clientId){
     currentStatementItems=items;
     renderStatementRows();
 
-    document.getElementById("reportDate").textContent="Generado el: "+new Date().toLocaleString();
+    currentStatementGeneratedAt=new Date();
+    document.getElementById("reportDate").textContent="Generado el: "+currentStatementGeneratedAt.toLocaleString('es-NI');
     reportSection.style.display="block";
   }catch(e){
     console.error(e);
@@ -387,25 +533,184 @@ function downloadBlob(blob, filename){
   setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 
+function safeStatementFilePart(value){
+  return String(value||'cliente').replace(/[^a-z0-9áéíóúñ_-]+/gi,'-').replace(/^-+|-+$/g,'') || 'cliente';
+}
+
+function statementBlobToDataUrl(blob){
+  return new Promise((resolve,reject)=>{
+    const reader=new FileReader();
+    reader.onload=()=>resolve(reader.result);
+    reader.onerror=()=>reject(new Error('No se pudo leer el logo.'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+function loadStatementLogo(){
+  if(statementLogoPromise) return statementLogoPromise;
+  statementLogoPromise=(async()=>{
+    for(const source of ['https://facturacionweb.github.io/facturacionweb/galaxia.jpg','./galaxia.jpg']){
+      try{
+        const response=await fetch(source,{mode:'cors',cache:'force-cache'});
+        if(response.ok) return await statementBlobToDataUrl(await response.blob());
+      }catch(error){
+        console.warn(`No se pudo cargar el logo desde ${source}:`,error);
+      }
+    }
+    return null;
+  })();
+  return statementLogoPromise;
+}
+
+function drawStatementPdfHeader(pdf,logoData){
+  const width=pdf.internal.pageSize.getWidth();
+  pdf.setFillColor(29,59,85);
+  pdf.rect(0,0,width,27,'F');
+  const titleX=logoData?38:14;
+  if(logoData){
+    pdf.setFillColor(255,255,255);
+    pdf.roundedRect(14,3.5,19,19,1.5,1.5,'F');
+    pdf.addImage(logoData,'JPEG',14.8,4.3,17.4,17.4,'statement-logo','FAST');
+  }
+  pdf.setTextColor(255,255,255);
+  pdf.setFont('helvetica','bold');
+  pdf.setFontSize(15);
+  pdf.text('ESTADO DE CUENTA',titleX,11);
+  pdf.setFont('helvetica','normal');
+  pdf.setFontSize(8.5);
+  pdf.text(lastStatementClientName||'Cliente',titleX,18);
+  const generated=currentStatementGeneratedAt||new Date();
+  pdf.text(`Fecha: ${generated.toLocaleString('es-NI')}`,width-14,18,{align:'right'});
+  pdf.setTextColor(38,59,80);
+}
+
+function generateStatementPdf(logoData){
+  if(!window.jspdf?.jsPDF) throw new Error('No se pudo cargar el generador de PDF. Intente nuevamente con conexión a internet.');
+  const {jsPDF}=window.jspdf;
+  const pdf=new jsPDF({orientation:'portrait',unit:'mm',format:'a4'});
+  if(typeof pdf.autoTable!=='function') throw new Error('No se pudo cargar el generador de tablas del PDF.');
+
+  const client=currentStatementClient||{};
+  const drawHeader=()=>drawStatementPdfHeader(pdf,logoData);
+  drawHeader();
+  pdf.autoTable({
+    startY:33,
+    margin:{left:14,right:14},
+    theme:'grid',
+    body:[
+      ['Cliente',client.nombreCliente||'N/A','Tienda',client.nombreTienda||'N/A'],
+      ['Dirección',client.direccion||'N/A','Teléfono',client.telefono||'N/A']
+    ],
+    styles:{font:'helvetica',fontSize:8.5,cellPadding:2.5,textColor:[38,59,80],valign:'middle'},
+    columnStyles:{
+      0:{fontStyle:'bold',fillColor:[240,243,246],cellWidth:24},
+      1:{cellWidth:63},
+      2:{fontStyle:'bold',fillColor:[240,243,246],cellWidth:24},
+      3:{cellWidth:71}
+    }
+  });
+
+  pdf.autoTable({
+    startY:pdf.lastAutoTable.finalY+5,
+    margin:{left:14,right:14},
+    theme:'grid',
+    body:[[
+      'Deuda total en dólares',moneyUsd(currentStatementTotals.usd),
+      'Equivalente en córdobas',moneyCordobas(currentStatementTotals.cordobas)
+    ]],
+    styles:{font:'helvetica',fontSize:10,cellPadding:3,textColor:[38,59,80]},
+    columnStyles:{
+      0:{fontStyle:'bold',fillColor:[255,244,218],cellWidth:46},
+      1:{fontStyle:'bold',textColor:[180,35,24],cellWidth:38},
+      2:{fontStyle:'bold',fillColor:[255,244,218],cellWidth:52},
+      3:{fontStyle:'bold',textColor:[180,35,24],cellWidth:46}
+    }
+  });
+
+  const movements=currentStatementMovements.length?currentStatementMovements:[{
+    dateText:'—',reference:'—',description:'No hay movimientos para mostrar.',charge:0,payment:0,balance:0
+  }];
+  pdf.setFont('helvetica','normal');
+  pdf.setFontSize(8);
+  pdf.setTextColor(96,117,139);
+  pdf.text('Los cargos aumentan la deuda y los abonos la disminuyen.',14,pdf.lastAutoTable.finalY+7);
+  pdf.autoTable({
+    startY:pdf.lastAutoTable.finalY+10,
+    margin:{top:34,left:14,right:14,bottom:20},
+    head:[['Fecha','Referencia','Descripción','Cargo ($)','Abono ($)','Saldo ($)']],
+    body:movements.map(movement=>[
+      movement.dateText,
+      movement.reference,
+      movement.description,
+      movement.charge?moneyUsd(movement.charge):'—',
+      movement.payment?moneyUsd(movement.payment):'—',
+      moneyUsd(movement.balance)
+    ]),
+    theme:'grid',
+    showHead:'everyPage',
+    rowPageBreak:'avoid',
+    styles:{font:'helvetica',fontSize:7.8,cellPadding:2.2,textColor:[38,59,80],overflow:'linebreak',valign:'top'},
+    headStyles:{fillColor:[29,59,85],textColor:[255,255,255],fontStyle:'bold'},
+    columnStyles:{
+      0:{cellWidth:23},
+      1:{cellWidth:32},
+      2:{cellWidth:60},
+      3:{cellWidth:22,halign:'right'},
+      4:{cellWidth:22,halign:'right'},
+      5:{cellWidth:23,halign:'right',fontStyle:'bold'}
+    },
+    didDrawPage:drawHeader
+  });
+
+  const pages=pdf.getNumberOfPages();
+  for(let page=1;page<=pages;page+=1){
+    pdf.setPage(page);
+    pdf.setDrawColor(184,203,220);
+    pdf.line(14,286,196,286);
+    pdf.setTextColor(96,117,139);
+    pdf.setFontSize(7.5);
+    pdf.text(`Estado de cuenta - ${lastStatementClientName||'Cliente'}`,14,291);
+    pdf.text(`Página ${page} de ${pages}`,196,291,{align:'right'});
+  }
+  return pdf.output('blob');
+}
+
+async function createStatementPdfBlob(){
+  const report=document.getElementById('reportSection');
+  if(!report||report.style.display==='none'||!currentStatementClient) throw new Error('Genere primero el estado de cuenta.');
+  return generateStatementPdf(await loadStatementLogo());
+}
+
+async function downloadStatementPdf(){
+  const button=document.getElementById('downloadStatementPdfBtn');
+  const original=button.textContent;
+  button.disabled=true;button.textContent='Generando PDF…';
+  try{
+    const blob=await createStatementPdfBlob();
+    downloadBlob(blob,`estado-de-cuenta-${safeStatementFilePart(lastStatementClientName)}.pdf`);
+  }catch(error){
+    console.error(error);
+    alert('No se pudo generar el PDF: '+error.message);
+  }finally{
+    button.disabled=false;button.textContent=original;
+  }
+}
+
 async function shareStatementByWhatsapp(){
   const report=document.getElementById('reportSection');
   if(!report || report.style.display==='none') return alert('Genere primero el estado de cuenta.');
-  if(typeof html2canvas==='undefined') return alert('No se pudo cargar el generador de imagen. Intente nuevamente con conexión a internet.');
-  const safeName=String(lastStatementClientName||'cliente').replace(/[^a-z0-9áéíóúñ_-]+/gi,'-');
-  const filename=`estado-de-cuenta-${safeName}.png`;
+  const filename=`estado-de-cuenta-${safeStatementFilePart(lastStatementClientName)}.pdf`;
   const shareText=`Estado de cuenta de ${lastStatementClientName||'cliente'}`;
   const button=document.getElementById('shareStatementBtn');
-  button.disabled=true; button.textContent='Preparando imagen...';
+  button.disabled=true; button.textContent='Preparando PDF...';
   try{
-    report.classList.add('sharing-statement');
-    const canvas=await html2canvas(report,{backgroundColor:'#ffffff',scale:2,useCORS:true});
-    const blob=await new Promise((resolve,reject)=>canvas.toBlob(value=>value?resolve(value):reject(new Error('No se pudo generar la imagen.')),'image/png'));
-    const file=new File([blob],filename,{type:'image/png'});
+    const blob=await createStatementPdfBlob();
+    const file=new File([blob],filename,{type:'application/pdf'});
     if(navigator.share && navigator.canShare && navigator.canShare({files:[file]})){
       await navigator.share({title:shareText,text:shareText,files:[file]});
     }else{
       downloadBlob(blob,filename);
-      window.open(`https://wa.me/?text=${encodeURIComponent(shareText+' - Se descargó la imagen para adjuntarla.')}`,'_blank');
+      window.open(`https://wa.me/?text=${encodeURIComponent(shareText+' - Se descargó el PDF para adjuntarlo.')}`,'_blank');
     }
   }catch(error){
     if(error?.name!=='AbortError'){
@@ -413,7 +718,6 @@ async function shareStatementByWhatsapp(){
       alert('No se pudo compartir el estado de cuenta: '+error.message);
     }
   }finally{
-    report.classList.remove('sharing-statement');
     button.disabled=false; button.textContent='Compartir por WhatsApp';
   }
 }
@@ -439,6 +743,7 @@ function closeAbonosModal(){abonosModal.style.display="none";}
 
 /* ========= INIT ========= */
 document.getElementById('showPaidInvoices').onchange=renderStatementRows;
+document.getElementById('downloadStatementPdfBtn').onclick=downloadStatementPdf;
 document.getElementById('shareStatementBtn').onclick=shareStatementByWhatsapp;
 window.onload=loadClients;
 </script>

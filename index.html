@@ -9,15 +9,34 @@
   <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-app.js"></script>
   <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-firestore.js"></script>
   <script src="https://facturacionweb.github.io/facturacionweb/firebase-config.js"></script>
+  <script src="./audit-service.js"></script>
+  <script src="./route-cut-policy.js"></script>
+  <script src="./route-cut-service.js"></script>
+  <script src="./route-cut-authorization-service.js"></script>
 
   <style>
-    body{font-family:Arial,Helvetica,sans-serif;background:#f4f4f4;display:flex;align-items:center;justify-content:center;height:100vh;margin:0}
+    body{font-family:Arial,Helvetica,sans-serif;background:#f4f4f4;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:20px;box-sizing:border-box}
     .container{background:#fff;padding:20px;border-radius:10px;box-shadow:0 4px 8px rgba(0,0,0,.2);text-align:center;max-width:420px;width:100%}
     input{width:calc(100% - 20px);padding:10px;margin:10px 0;border:1px solid #ccc;border-radius:5px}
     button{width:100%;padding:12px;margin:6px 0;border:none;border-radius:5px;background:#5a9bd5;color:#fff;font-size:15px;cursor:pointer;gap:8px;display:flex;align-items:center;justify-content:center;transition:.3s}
     button:hover{background:#4a89c7}
     .logout-btn{background:#dc3545} .logout-btn:hover{background:#a71d2a}
     #userInfo{font-size:.9rem;margin-bottom:10px;padding:8px;background:#eef;border-radius:6px}
+    #adminPanel{transition:max-width .2s ease}
+    #adminPanel.menu-grid{max-width:980px}
+    .menu-options{display:flex;flex-direction:column}
+    #adminPanel.menu-grid .menu-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin:12px 0}
+    #adminPanel.menu-grid .menu-options button{height:100%;min-height:50px;margin:0}
+    .view-control{display:flex;align-items:center;justify-content:center;gap:9px;margin:12px 0;color:#555;font-size:14px}
+    .view-switch{position:relative;display:inline-block;width:48px;height:26px;flex:0 0 auto}
+    .view-switch input{position:absolute;opacity:0;width:1px;height:1px;margin:0}
+    .view-slider{position:absolute;inset:0;border-radius:20px;background:#adb5bd;cursor:pointer;transition:.2s}
+    .view-slider::before{content:"";position:absolute;width:20px;height:20px;left:3px;top:3px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.35);transition:.2s}
+    .view-switch input:checked + .view-slider{background:#5a9bd5}
+    .view-switch input:checked + .view-slider::before{transform:translateX(22px)}
+    .view-switch input:focus-visible + .view-slider{outline:3px solid rgba(90,155,213,.35);outline-offset:2px}
+    #menuViewDescription{min-width:82px;text-align:left;font-weight:600}
+    @media(max-width:600px){body{align-items:flex-start;padding:10px}#adminPanel.menu-grid{max-width:420px}#adminPanel.menu-grid .menu-options{grid-template-columns:1fr}}
   </style>
   <style>
     /* Botón pequeño en línea junto al #userInfo */
@@ -66,6 +85,15 @@
     #crTabla th { background:#333; color:#fff; }
     #crTabla tfoot td { font-weight:700; }
     .badge { display:inline-block; padding:3px 8px; border-radius:12px; font-size:12px; background:#eef; color:#334; }
+    .cr-period{margin:10px 0;padding:10px;background:#f5f8fc;border:1px solid #d7e1ec;border-radius:6px;text-align:left;line-height:1.6}
+    .cr-actions{display:flex;gap:10px;margin-top:14px}
+    .cr-actions button{margin:0}
+    #crRefreshBtn{background:#6c757d}
+    #crCutBtn{background:#198754}
+    #crCancelRequestBtn{background:#b02a37}
+    #crStatus{min-height:20px;margin-top:10px;font-size:14px;color:#555}
+    .cr-reason{margin-top:12px;text-align:left}.cr-reason label{display:block;font-weight:bold;margin-bottom:5px}.cr-reason textarea{width:100%;box-sizing:border-box;min-height:65px;padding:8px;resize:vertical}
+    @media(max-width:600px){.cr-actions{flex-direction:column}.modal-content{margin:3% auto;max-height:92vh;overflow:auto}}
   </style>
 
   
@@ -86,16 +114,21 @@
     <div id="cuadrarRutaModal" class="modal" aria-hidden="true">
       <div class="modal-content">
         <span class="close" onclick="closeCuadrarRutaModal()">&times;</span>
-        <h2 style="margin:0 0 8px 0;">🧾 Cuadre de Ruta — <span id="crFecha"></span></h2>
+        <h2 style="margin:0 0 8px 0;">🧾 Cuadre de Ruta</h2>
         <div style="color:#666; margin-bottom:6px;">
           Usuario: <span id="crUsuario" class="badge"></span>
+        </div>
+        <div class="cr-period">
+          <strong>Período pendiente de corte</strong><br>
+          Desde: <span id="crInicio">Cargando…</span><br>
+          Hasta: <span id="crFin">Cargando…</span>
         </div>
         <table id="crTabla">
           <thead>
             <tr>
               <th>Concepto</th>
               <th>Cantidad</th>
-              <th>Monto Total (C$)</th>
+              <th>Monto Total ($)</th>
             </tr>
           </thead>
           <tbody id="crBody">
@@ -114,31 +147,57 @@
             </tr>
           </tfoot>
         </table>
+        <div class="cr-reason">
+          <label for="crReason">Motivo del corte:</label>
+          <textarea id="crReason" maxlength="2000" placeholder="Explique por qué solicita realizar este corte"></textarea>
+        </div>
+        <div class="cr-actions">
+          <button id="crRefreshBtn" type="button">Actualizar</button>
+          <button id="crCutBtn" type="button">Solicitar autorización de corte</button>
+          <button id="crCancelRequestBtn" type="button" hidden>Cancelar solicitud</button>
+        </div>
+        <div id="crStatus" role="status" aria-live="polite"></div>
       </div>
     </div>
 
     <h1>📌 Menú Principal</h1>
     <div id="userInfo"></div>
 
+    <div class="view-control">
+      <span>☰ Lista</span>
+      <label class="view-switch" for="menuViewToggle">
+        <input id="menuViewToggle" type="checkbox" role="switch" aria-describedby="menuViewDescription">
+        <span class="view-slider" aria-hidden="true"></span>
+      </label>
+      <span id="menuViewDescription">▦ Cuadrícula</span>
+    </div>
+
     <!-- Cada botón ahora tiene data-page con la key que usas en allowedPages -->
-    <button data-page="usuarios" onclick="goTo('usuarios.html')">👤 Usuarios</button>
-    <button data-page="clientes" onclick="goTo('clientes.html')">👥 Clientes</button>
-    <button data-page="proveedores" onclick="goTo('proveedores.html')">🏢 Proveedores</button>
-    <button data-page="articulos" onclick="goTo('articulos.html')">📦 Artículos</button>
-    <button data-page="facturas" onclick="goTo('facturas.html')">🧾 Facturar</button>
-    <button data-page="tasascambio" onclick="goTo('tasascambio.html')">💱 Tasas de cambio</button>
-    <button data-page="autorizacionescredito" onclick="goTo('autorizacionescredito.html')">Autorizaciones de crédito</button>
-    <button data-page="autorizacionesanulacion" onclick="goTo('autorizacionesanulacion.html')">Autorizaciones de anulación</button>
-    <button data-page="autorizacionesdescuentos" onclick="goTo('autorizacionesdescuentos.html')">Autorizaciones de descuentos</button>
-    <button data-page="abonar" onclick="goTo('abonar.html')">💰 Abonar</button>
-    <button data-page="notascredito" onclick="goTo('notascredito.html')">📝 Notas de Crédito</button>
-    <button data-page="cargamasivaimei" onclick="goTo('cargamasivaimei.html')">📲 Carga IMEI</button>
-    <button data-page="reportearticulos" onclick="goTo('reportearticulos.html')">📊 Rep. Artículos</button>
-    <button data-page="reportearticulosxruta" onclick="goTo('reportearticulosxruta.html')">🚛 Rep. Ruta</button>
-    <button data-page="reporteestadoscuenta" onclick="goTo('reporteestadoscuenta.html')">👤🧾 Estado Cuenta</button>
-    <button data-page="reportefacturas" onclick="goTo('reportefacturas.html')">🧾 Rep. Facturas</button>
-    <button data-page="buscar" onclick="goTo('buscar.html')">🔍 Buscar Item</button>
-    <button data-page="dashboard" onclick="goTo('dashboard.html')">🚀 Dashboard</button>
+    <div id="menuOptions" class="menu-options">
+      <button data-page="usuarios" onclick="goTo('usuarios.html')">👤 Usuarios</button>
+      <button data-page="clientes" onclick="goTo('clientes.html')">👥 Clientes</button>
+      <button data-page="proveedores" onclick="goTo('proveedores.html')">🏢 Proveedores</button>
+      <button data-page="articulos" onclick="goTo('articulos.html')">📦 Artículos</button>
+      <button data-page="facturas" onclick="goTo('facturas.html')">🧾 Facturar</button>
+      <button data-page="garantias" onclick="goTo('garantias.html')">🛠️ Garantías</button>
+      <button data-page="tasascambio" onclick="goTo('tasascambio.html')">💱 Tasas de cambio</button>
+      <button data-page="autorizacionescredito" onclick="goTo('autorizacionescredito.html')">🛡️ Autorizaciones de crédito</button>
+      <button data-page="autorizacionesanulacion" onclick="goTo('autorizacionesanulacion.html')">🚫 Autorizaciones de anulación</button>
+      <button data-page="autorizacionesretiroitems" onclick="goTo('autorizacionesretiroitems.html')">📤 Autorizaciones de retiro de items</button>
+      <button data-page="autorizacionesdescuentos" onclick="goTo('autorizacionesdescuentos.html')">🏷️ Autorizaciones de descuentos</button>
+      <button data-page="autorizacionescortesruta" onclick="goTo('autorizacionescortesruta.html')">✅ Autorizaciones de cortes de ruta</button>
+      <button data-page="abonar" onclick="goTo('abonar.html')">💰 Abonar</button>
+      <button data-page="notascredito" onclick="goTo('notascredito.html')">📝 Notas de Crédito</button>
+      <button data-page="cargamasivaimei" onclick="goTo('cargamasivaimei.html')">🚚 Transferencias IMEI</button>
+      <button data-page="reportearticulos" onclick="goTo('reportearticulos.html')">📊 Rep. Artículos</button>
+      <button data-page="reportearticulosxruta" onclick="goTo('reportearticulosxruta.html')">🚛 Rep. Ruta</button>
+      <button data-page="reporteestadoscuenta" onclick="goTo('reporteestadoscuenta.html')">👤🧾 Estado Cuenta</button>
+      <button data-page="reportefacturas" onclick="goTo('reportefacturas.html')">🧾 Rep. Facturas</button>
+      <button data-page="reportecortesruta" onclick="goTo('reportecortesruta.html')">🧾 Historial de Cortes</button>
+      <button data-page="reporteauditoria" onclick="goTo('reporteauditoria.html')">🕵️ Auditoría</button>
+      <button data-page="buscar" onclick="goTo('buscar.html')">🔍 Buscar Item</button>
+      <button data-page="dashboard" onclick="goTo('dashboard.html')">🚀 Dashboard</button>
+    </div>
     <button class="logout-btn" onclick="logout()">🚪 Salir</button>
   </div>
 
@@ -199,6 +258,7 @@
 
       loginContainer.style.display='none';
       adminPanel.style.display='block';
+      applyMenuView(loadMenuView());
 
       // Mostrar info de usuario
       userInfo.textContent = `${current.fullName || '(Sin nombre)'} (${current.username})`;
@@ -228,123 +288,157 @@
     }
 
     function goTo(page){ window.location.href = page; }
+
+    function loadMenuView(){
+      try { return localStorage.getItem('mainMenuView') === 'grid'; }
+      catch (_) { return false; }
+    }
+
+    function applyMenuView(useGrid){
+      const panel = document.getElementById('adminPanel');
+      const toggle = document.getElementById('menuViewToggle');
+      panel.classList.toggle('menu-grid', Boolean(useGrid));
+      toggle.checked = Boolean(useGrid);
+      toggle.setAttribute('aria-checked', String(Boolean(useGrid)));
+      try { localStorage.setItem('mainMenuView', useGrid ? 'grid' : 'list'); }
+      catch (_) { /* La vista funciona aunque el navegador no permita persistirla. */ }
+    }
+
+    document.getElementById('menuViewToggle').addEventListener('change', event => {
+      applyMenuView(event.target.checked);
+    });
   </script>
   <script>
-    // ⚠️ Ya tenés const db = firebase.firestore(); en este archivo. Reutilizamos.
-  
-    function openCuadrarRutaModal(){
+    const routeCutService = RouteCutService.create(
+      db,
+      () => JSON.parse(sessionStorage.getItem('currentUser') || 'null')
+    );
+    const routeCutAuthorization = RouteCutAuthorizationService.create(
+      db,
+      () => JSON.parse(sessionStorage.getItem('currentUser') || 'null')
+    );
+    let currentRouteCutPreview = null;
+    let currentRouteCutRequest = null;
+    const routeCutRequestLabels = {pendiente:'Pendiente',aprobada:'Aprobada',rechazada:'Rechazada',cancelada:'Cancelada'};
+
+    function formatCutDate(value){
+      const date = RouteCutPolicy.asDate(value);
+      return date ? date.toLocaleString('es-NI', {timeZone:'America/Managua'}) : 'Inicio del historial disponible';
+    }
+
+    async function openCuadrarRutaModal(){
       const current = JSON.parse(sessionStorage.getItem('currentUser') || 'null');
       if(!current){ alert('Sesión expirada. Iniciá de nuevo.'); return location.href='index.html'; }
-  
-      // Fecha del día local (igual que usás en facturas: fechaStr)
-      const now = new Date();
-      const yyyy = now.getFullYear();
-      const mm = String(now.getMonth() + 1).padStart(2, '0');
-      const dd = String(now.getDate()).padStart(2, '0');
-      const todayStr = `${yyyy}-${mm}-${dd}`;
-  
-      document.getElementById('crFecha').textContent = todayStr;
-      document.getElementById('crUsuario').textContent = `${current.fullName || current.username}`;
+      document.getElementById('crUsuario').textContent = current.fullName || current.username;
       document.getElementById('cuadrarRutaModal').style.display = 'block';
-  
-      // Cargar datos
-      cargarCuadreRuta(current.username, todayStr).catch(err=>{
-        console.error('Error Cuadrar Ruta:', err);
-        alert('Ocurrió un error al calcular el cuadre. Ver consola para más detalles.');
-      });
+      await cargarCuadreRuta();
     }
   
     function closeCuadrarRutaModal(){
       document.getElementById('cuadrarRutaModal').style.display = 'none';
     }
   
-    // Rango de hoy (local) para abonos con dateTime (Timestamp)
-    function hoyBounds(){
-      const start = new Date(); start.setHours(0,0,0,0);
-      const end   = new Date(); end.setHours(23,59,59,999);
-      return {start, end};
-    }
-  
-    async function cargarCuadreRuta(username, todayStr){
-      // 🧮 Consultas paralelas (4): facturas Efectivo/Transferencia + abonos Efectivo/Transferencia
-      const [facEfec, facTrans, aboEfec, aboTrans] = await Promise.all([
-        fetchFacturas(username, todayStr, 'Efectivo'),
-        fetchFacturas(username, todayStr, 'Transferencia'),
-        fetchAbonos(username, 'Efectivo'),
-        fetchAbonos(username, 'Transferencia'),
-      ]);
-  
-      // Pintar filas
-      const rows = [
-        { label: 'Facturas pagadas en Efectivo',   ...facEfec },
-        { label: 'Facturas pagadas por Transferencia', ...facTrans },
-        { label: 'Abonos pagados en Efectivo',     ...aboEfec },
-        { label: 'Abonos pagados por Transferencia',   ...aboTrans },
-      ];
-  
+    function renderCuadreRuta(preview){
+      currentRouteCutPreview = preview;
+      const summary = preview.summary;
+      document.getElementById('crInicio').textContent = formatCutDate(preview.start);
+      document.getElementById('crFin').textContent = formatCutDate(preview.end);
       const tbody = document.getElementById('crBody');
-      tbody.innerHTML = '';
-      rows.forEach(r=>{
-        const tr = document.createElement('tr');
-        tr.innerHTML = `
-          <td style="text-align:left;">${r.label}</td>
-          <td>${r.count}</td>
-          <td>${r.amount.toFixed(2)}</td>
-        `;
-        tbody.appendChild(tr);
-      });
-  
-      // Totales por bloque
-      const totalFacCant  = facEfec.count + facTrans.count;
-      const totalFacMonto = facEfec.amount + facTrans.amount;
-      const totalAboCant  = aboEfec.count + aboTrans.count;
-      const totalAboMonto = aboEfec.amount + aboTrans.amount;
-  
-      document.getElementById('crTotalFacturasCant').textContent  = totalFacCant;
-      document.getElementById('crTotalFacturasMonto').textContent = totalFacMonto.toFixed(2);
-      document.getElementById('crTotalAbonosCant').textContent    = totalAboCant;
-      document.getElementById('crTotalAbonosMonto').textContent   = totalAboMonto.toFixed(2);
+      tbody.innerHTML = RouteCutPolicy.CATEGORY_ORDER.map(key => {
+        const row = summary[key];
+        return `<tr><td style="text-align:left;">${RouteCutPolicy.CATEGORY_LABELS[key]}</td><td>${row.cantidad}</td><td>${row.monto.toFixed(2)}</td></tr>`;
+      }).join('');
+      document.getElementById('crTotalFacturasCant').textContent = summary.totalVentas.cantidad;
+      document.getElementById('crTotalFacturasMonto').textContent = summary.totalVentas.monto.toFixed(2);
+      document.getElementById('crTotalAbonosCant').textContent = summary.totalAbonos.cantidad;
+      document.getElementById('crTotalAbonosMonto').textContent = summary.totalAbonos.monto.toFixed(2);
+      document.getElementById('crCutBtn').disabled = preview.movements.length === 0 || currentRouteCutRequest?.estado === 'pendiente';
     }
-  
-    // 📄 FACTURAS del día por usuario y paymentType (Efectivo o Transferencia)
-    async function fetchFacturas(username, todayStr, paymentType){
-      // Campos existentes en tus facturas: paymentType, total, fechaStr, anulada, usuario.username
-      // → Filtramos por igualdad + anulada=false. (Crédito no se incluye porque filtramos por paymentType)
-      const qs = await db.collection('facturas')
-        .where('anulada', '==', false)
-        .where('paymentType','==', paymentType)
-        .where('usuario.username','==', username)
-        .where('fechaStr','==', todayStr)
-        .get();
-  
-      let count = 0, amount = 0;
-      qs.forEach(doc=>{
-        const f = doc.data();
-        count += 1;
-        amount += Number(f.total || 0);
-      });
-      return {count, amount};
+
+    async function cargarCuadreRuta(){
+      const status = document.getElementById('crStatus');
+      const refreshButton = document.getElementById('crRefreshBtn');
+      const cutButton = document.getElementById('crCutBtn');
+      const cancelButton = document.getElementById('crCancelRequestBtn');
+      const reason = document.getElementById('crReason');
+      status.textContent = 'Calculando movimientos pendientes…';
+      refreshButton.disabled = true;
+      cutButton.disabled = true;
+      cancelButton.disabled = true;
+      try {
+        const [preview,latestSnap] = await Promise.all([routeCutService.preview(new Date()),routeCutAuthorization.latestMine()]);
+        currentRouteCutRequest = latestSnap?.exists ? {...latestSnap.data(),id:latestSnap.id} : null;
+        renderCuadreRuta(preview);
+        const requestText = currentRouteCutRequest
+          ? ` Última solicitud ${currentRouteCutRequest.id}: ${routeCutRequestLabels[currentRouteCutRequest.estado] || currentRouteCutRequest.estado}.${currentRouteCutRequest.observacion ? ' ' + currentRouteCutRequest.observacion : ''}`
+          : '';
+        status.textContent = (preview.movements.length
+          ? `${preview.movements.length} movimiento(s) pendiente(s) de corte.`
+          : 'No hay movimientos pendientes para realizar un corte.') + requestText;
+        const pending = currentRouteCutRequest?.estado === 'pendiente';
+        cancelButton.hidden = !pending;
+        cancelButton.disabled = !pending;
+        reason.disabled = pending;
+        if (pending) reason.value = currentRouteCutRequest.motivo || '';
+      } catch (error) {
+        currentRouteCutPreview = null;
+        console.error('Error Cuadrar Ruta:', error);
+        status.textContent = error.message;
+        alert('No se pudo calcular el cuadre: ' + error.message);
+      } finally {
+        refreshButton.disabled = false;
+        if (!currentRouteCutPreview?.movements.length || currentRouteCutRequest?.estado === 'pendiente') cutButton.disabled = true;
+      }
     }
-  
-    // 💵 ABONOS del día por usuario y metodoPago (Efectivo o Transferencia)
-    async function fetchAbonos(username, metodoPago){
-      const {start, end} = hoyBounds();
-      // Campos existentes en abonos: amount, metodoPago, dateTime, usuario.username
-      const qs = await db.collectionGroup('abonos')
-        .where('usuario.username','==', username)
-        .where('metodoPago','==', metodoPago)
-        .where('dateTime','>=', start)
-        .where('dateTime','<',  end)
-        .get();
-  
-      let count = 0, amount = 0;
-      qs.forEach(doc=>{
-        const a = doc.data();
-        count += 1;
-        amount += Number(a.amount || 0);
-      });
-      return {count, amount};
+
+    async function solicitarCorteRuta(){
+      const status = document.getElementById('crStatus');
+      const cutButton = document.getElementById('crCutBtn');
+      const refreshButton = document.getElementById('crRefreshBtn');
+      const reason = document.getElementById('crReason').value.trim();
+      if (!reason) return alert('Indique el motivo del corte.');
+      if (currentRouteCutRequest?.estado === 'pendiente') return alert('Ya tiene una solicitud de corte pendiente.');
+      cutButton.disabled = true;
+      refreshButton.disabled = true;
+      status.textContent = 'Actualizando movimientos antes de enviar la solicitud…';
+      try {
+        const freshPreview = await routeCutService.preview(new Date());
+        renderCuadreRuta(freshPreview);
+        if (!freshPreview.movements.length) {
+          status.textContent = 'No hay movimientos pendientes para realizar un corte.';
+          return alert('No hay movimientos pendientes para cortar.');
+        }
+        const summary = freshPreview.summary;
+        const message = `¿Enviar solicitud de corte hasta ${formatCutDate(freshPreview.end)}?\n\nVentas: $${summary.totalVentas.monto.toFixed(2)}\nAbonos: $${summary.totalAbonos.monto.toFixed(2)}`;
+        if (!confirm(message)) {
+          status.textContent = `${freshPreview.movements.length} movimiento(s) pendiente(s) de corte.`;
+          return;
+        }
+        status.textContent = 'Enviando solicitud de autorización…';
+        const id = await routeCutAuthorization.request(freshPreview,reason);
+        alert(`Solicitud ${id} enviada. El corte se realizará únicamente cuando otra persona lo apruebe.`);
+        await cargarCuadreRuta();
+      } catch (error) {
+        console.error('Error solicitando corte:', error);
+        status.textContent = error.message;
+        alert('No se pudo solicitar el corte: ' + error.message);
+      } finally {
+        refreshButton.disabled = false;
+        if (currentRouteCutPreview?.movements.length && currentRouteCutRequest?.estado !== 'pendiente') cutButton.disabled = false;
+      }
     }
+
+    async function cancelarSolicitudCorte(){
+      if (!currentRouteCutRequest?.id || currentRouteCutRequest.estado !== 'pendiente') return;
+      if (!confirm('¿Cancelar esta solicitud de corte?')) return;
+      const button=document.getElementById('crCancelRequestBtn');button.disabled=true;
+      try { await routeCutAuthorization.cancel(currentRouteCutRequest.id); await cargarCuadreRuta(); }
+      catch(error){alert(error.message);button.disabled=false;}
+    }
+
+    document.getElementById('crRefreshBtn').onclick = cargarCuadreRuta;
+    document.getElementById('crCutBtn').onclick = solicitarCorteRuta;
+    document.getElementById('crCancelRequestBtn').onclick = cancelarSolicitudCorte;
   
     // Cerrar modal con ESC o click fuera
     (function setupModalCloseUX(){

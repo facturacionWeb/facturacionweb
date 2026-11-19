@@ -16,6 +16,11 @@
   <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-firestore.js"></script>
   <!-- Chart.js -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <!-- Selectores con búsqueda -->
+  <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+  <link href="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/css/select2.min.css" rel="stylesheet" />
+  <script src="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js"></script>
+  <script src="./dashboard-analytics.js"></script>
 
   <style>
     body { font-family: Arial, sans-serif; background:#f4f4f4; margin:0; padding:20px; }
@@ -199,6 +204,41 @@
       font-size:0.85em;
       color:#444;
     }
+    .analytics-grid{
+      display:grid;
+      grid-template-columns:minmax(0, 2fr) minmax(280px, 1fr);
+      gap:20px;
+      margin-top:20px;
+    }
+    .analytics-card{ min-width:0; }
+    .analytics-card .card-toolbar{ text-align:left; }
+    .analytics-card .select{ max-width:100%; }
+    .analytics-card .hint{ font-size:.9em; font-weight:normal; }
+    .analytics-card .select2-container{ width:100% !important; margin:8px 0 4px; text-align:left; }
+    .analytics-card .select2-container .select2-selection--single{
+      height:43px;
+      border:1px solid #ddd;
+      border-radius:8px;
+    }
+    .analytics-card .select2-container .select2-selection--single .select2-selection__rendered{
+      line-height:41px;
+      padding-left:14px;
+    }
+    .analytics-card .select2-container .select2-selection--single .select2-selection__arrow{ height:41px; }
+    .analytics-total{
+      margin:8px 0 12px;
+      padding:12px;
+      border-radius:8px;
+      background:#f5faf5;
+      text-align:left;
+    }
+    .analytics-total strong{ display:block; font-size:1.65rem; color:#2f6f32; margin-top:4px; }
+    .analytics-status{ min-height:1.2em; color:#666; font-size:.9em; text-align:left; }
+    @media (max-width:850px){
+      .analytics-grid{ grid-template-columns:1fr; }
+      .analytics-card .card-toolbar .left{ width:100%; }
+      .analytics-card .select{ width:100%; }
+    }
   </style>
 </head>
 <body>
@@ -268,6 +308,49 @@
     <div class="chart-container">
       <canvas id="monthlyItemsChart"></canvas>
     </div>
+  </div>
+
+  <!-- Análisis adicional del año actual (independiente del dashboard existente) -->
+  <div class="analytics-grid">
+    <section class="card analytics-card" aria-labelledby="clientBillingTitle">
+      <div class="card-toolbar">
+        <div class="left"><h2 id="clientBillingTitle" style="margin:0;">👤 Facturación por cliente</h2></div>
+        <div class="left">
+          <label for="clientBillingPeriod"><strong>Agrupar:</strong></label>
+          <select id="clientBillingPeriod" class="select">
+            <option value="week">Por semana</option>
+            <option value="month">Por mes</option>
+            <option value="year">Total anual</option>
+          </select>
+        </div>
+      </div>
+      <label for="clientBillingSelect"><strong>Cliente:</strong></label>
+      <select id="clientBillingSelect" class="select" style="width:100%;margin:8px 0 4px;">
+        <option value="">Cargando clientes…</option>
+      </select>
+      <div class="analytics-total">
+        Total facturado en <span class="analyticsYear"></span>
+        <strong id="clientBillingAnnualTotal">$0.00</strong>
+      </div>
+      <div class="chart-container"><canvas id="clientBillingChart"></canvas></div>
+      <div id="clientBillingStatus" class="analytics-status" aria-live="polite"></div>
+    </section>
+
+    <section class="card analytics-card" aria-labelledby="brandPhonesTitle">
+      <div class="card-toolbar">
+        <div class="left"><h2 id="brandPhonesTitle" style="margin:0;">📱 Teléfonos facturados por marca</h2></div>
+      </div>
+      <p class="hint" style="text-align:left;">Cantidad de IMEI facturados durante <span class="analyticsYear"></span>. No incluye facturas anuladas.</p>
+      <label for="brandPhoneSelect"><strong>Marca:</strong></label>
+      <select id="brandPhoneSelect" class="select" style="width:100%;margin:8px 0 4px;">
+        <option value="">Cargando marcas…</option>
+      </select>
+      <div class="analytics-total">
+        Total de teléfonos facturados
+        <strong id="brandPhoneTotal">0</strong>
+      </div>
+      <div id="brandPhoneStatus" class="analytics-status" aria-live="polite"></div>
+    </section>
   </div>
 
   <!-- Modal: detalle por modelo -->
@@ -770,6 +853,113 @@
       if (e.key === 'Escape') closeMonthModal();
     });
 
+    let currentYearAnalyticsPromise = null;
+    let currentYearAnalyticsData = { invoices: [], brands: [] };
+
+    function clientDisplayName(client){
+      return [client.nombreCliente, client.nombreTienda].filter(Boolean).join(' - ') || 'Cliente sin nombre';
+    }
+
+    function loadCurrentYearAnalytics(){
+      if (currentYearAnalyticsPromise) return currentYearAnalyticsPromise;
+      const start = new Date(CURRENT_YEAR, 0, 1, 0, 0, 0, 0);
+      const end = new Date(CURRENT_YEAR + 1, 0, 1, 0, 0, 0, 0);
+      currentYearAnalyticsPromise = Promise.all([
+        db.collection('facturas').where('fecha', '>=', start).where('fecha', '<', end).get(),
+        db.collection('clientes').get()
+      ]).then(([invoiceSnapshot, clientSnapshot]) => {
+        const invoices = invoiceSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+        const clients = clientSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))
+          .sort((a, b) => clientDisplayName(a).localeCompare(clientDisplayName(b), 'es', { sensitivity:'base' }));
+        const brands = DashboardAnalytics.brandPhoneTotals(invoices, CURRENT_YEAR);
+        currentYearAnalyticsData = { invoices, brands };
+        return { invoices, clients, brands };
+      }).catch(error => {
+        currentYearAnalyticsPromise = null;
+        throw error;
+      });
+      return currentYearAnalyticsPromise;
+    }
+
+    function renderClientBilling(){
+      const clientId = document.getElementById('clientBillingSelect').value;
+      const period = document.getElementById('clientBillingPeriod').value;
+      const status = document.getElementById('clientBillingStatus');
+      const currency = new Intl.NumberFormat('es-NI', { style:'currency', currency:'USD' });
+      if (!clientId) {
+        document.getElementById('clientBillingAnnualTotal').textContent = currency.format(0);
+        status.textContent = 'Seleccione un cliente para consultar su facturación.';
+        renderChart('clientBillingChart', {
+          type:'bar', data:{ labels:[], datasets:[{ label:'Facturación ($)', data:[] }] },
+          options:{ responsive:true, maintainAspectRatio:false, scales:{ y:{ beginAtZero:true } } }
+        });
+        return;
+      }
+      const totals = DashboardAnalytics.clientBillingTotals(currentYearAnalyticsData.invoices, clientId, CURRENT_YEAR);
+      document.getElementById('clientBillingAnnualTotal').textContent = currency.format(totals.annual);
+      const rows = period === 'week' ? totals.weeks : period === 'month' ? totals.months
+        : [{ label:String(CURRENT_YEAR), total:totals.annual }];
+      const periodLabel = period === 'week' ? 'semanal' : period === 'month' ? 'mensual' : 'anual';
+      renderChart('clientBillingChart', {
+        type:'bar',
+        data:{ labels:rows.map(row => row.label), datasets:[{ label:'Facturación ($)', data:rows.map(row => row.total) }] },
+        options:{
+          responsive:true, maintainAspectRatio:false,
+          scales:{ y:{ beginAtZero:true } },
+          plugins:{ tooltip:{ callbacks:{ label:context => ` Facturación: ${currency.format(context.raw || 0)}` } } }
+        }
+      });
+      status.textContent = totals.annual > 0
+        ? `Vista ${periodLabel}. Se incluyen ventas de contado, crédito y transferencia; se excluyen las anuladas.`
+        : `El cliente no tiene facturas activas en ${CURRENT_YEAR}.`;
+    }
+
+    function renderBrandPhones(){
+      const selectedKey = document.getElementById('brandPhoneSelect').value;
+      const row = currentYearAnalyticsData.brands.find(item => item.brand.toLocaleLowerCase('es') === selectedKey);
+      const units = row?.units || 0;
+      document.getElementById('brandPhoneTotal').textContent = new Intl.NumberFormat('es-NI').format(units);
+      document.getElementById('brandPhoneStatus').textContent = selectedKey
+        ? `${row?.brand || 'La marca'} registra ${units} teléfono${units === 1 ? '' : 's'} facturado${units === 1 ? '' : 's'} en ${CURRENT_YEAR}.`
+        : 'Seleccione una marca para consultar la cantidad facturada.';
+    }
+
+    function activateSearchableSelect(select, placeholder, onChange){
+      const control = $(select);
+      if (control.hasClass('select2-hidden-accessible')) control.select2('destroy');
+      control.select2({ width:'100%', placeholder, allowClear:true });
+      control.off('change.currentYearAnalytics').on('change.currentYearAnalytics', onChange);
+    }
+
+    async function initCurrentYearAnalytics(){
+      document.querySelectorAll('.analyticsYear').forEach(node => { node.textContent = String(CURRENT_YEAR); });
+      const clientSelect = document.getElementById('clientBillingSelect');
+      const brandSelect = document.getElementById('brandPhoneSelect');
+      const clientStatus = document.getElementById('clientBillingStatus');
+      const brandStatus = document.getElementById('brandPhoneStatus');
+      try{
+        clientStatus.textContent = 'Cargando clientes y facturas…';
+        brandStatus.textContent = 'Cargando marcas…';
+        const { clients, brands } = await loadCurrentYearAnalytics();
+        clientSelect.innerHTML = '<option value="">Seleccione un cliente</option>';
+        clients.forEach(client => clientSelect.add(new Option(clientDisplayName(client), client.id)));
+        brandSelect.innerHTML = '<option value="">Seleccione una marca</option>';
+        brands.forEach(row => brandSelect.add(new Option(row.brand, row.brand.toLocaleLowerCase('es'))));
+        activateSearchableSelect(clientSelect, 'Buscar un cliente', renderClientBilling);
+        activateSearchableSelect(brandSelect, 'Buscar una marca', renderBrandPhones);
+        document.getElementById('clientBillingPeriod').addEventListener('change', renderClientBilling);
+        renderClientBilling();
+        renderBrandPhones();
+        if (!brands.length) brandStatus.textContent = `No hay marcas facturadas en ${CURRENT_YEAR}.`;
+      }catch(error){
+        console.error('Error cargando los análisis del año actual:', error);
+        clientSelect.innerHTML = '<option value="">No se pudieron cargar los clientes</option>';
+        brandSelect.innerHTML = '<option value="">No se pudieron cargar las marcas</option>';
+        clientStatus.textContent = 'No se pudo cargar la facturación por cliente. Intente recargar la página.';
+        brandStatus.textContent = 'No se pudieron cargar los teléfonos por marca. Intente recargar la página.';
+      }
+    }
+
     function initYearSelect(){
       const sel = document.getElementById('yearSelect');
       if (!sel) return;
@@ -790,6 +980,7 @@
 
     document.addEventListener('DOMContentLoaded', () => {
       initYearSelect();
+      initCurrentYearAnalytics();
     });
 
 /**

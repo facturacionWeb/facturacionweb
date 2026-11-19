@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1.0">
+  <title>Historial de Cortes de Ruta</title>
+  <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-app.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-firestore.js"></script>
+  <script src="https://facturacionweb.github.io/facturacionweb/firebase-config.js"></script>
+  <script src="./route-cut-policy.js"></script>
+  <style>
+    body{font-family:Arial,sans-serif;background:#f4f4f4;margin:0;padding:20px;color:#222}
+    .container{max-width:1100px;margin:auto;background:#fff;padding:22px;border-radius:10px;box-shadow:0 3px 12px rgba(0,0,0,.13)}
+    h1,h2{text-align:center}
+    .filters{display:grid;grid-template-columns:2fr 1fr 1fr auto;gap:10px;align-items:end;margin:18px 0}
+    label{display:block;font-weight:bold;margin-bottom:5px}
+    select,input,button{width:100%;box-sizing:border-box;padding:10px;border:1px solid #bbb;border-radius:5px}
+    button{border:0;background:#357abd;color:#fff;cursor:pointer;font-weight:bold}
+    table{width:100%;border-collapse:collapse;margin-top:15px}
+    th,td{padding:9px;border:1px solid #ccc;text-align:center}
+    th{background:#333;color:#fff}
+    .table-wrap{overflow:auto}
+    .muted{color:#666;text-align:center}
+    .modal{display:none;position:fixed;z-index:3000;inset:0;background:rgba(0,0,0,.55);overflow:auto}
+    .modal-content{background:#fff;width:94%;max-width:1050px;margin:3% auto;padding:20px;border-radius:9px;position:relative}
+    .close{position:absolute;right:14px;top:8px;font-size:28px;cursor:pointer}
+    .summary-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+    .summary-card{padding:12px;border:1px solid #cbd8e6;background:#f6f9fc;border-radius:6px}
+    .detail-actions{display:flex;gap:10px;margin-top:15px}
+    @media(max-width:720px){.filters{grid-template-columns:1fr}.summary-grid{grid-template-columns:1fr}}
+    @media print{body *{visibility:hidden}#cutDetail,#cutDetail *{visibility:visible}#cutDetail{display:block!important;position:absolute;inset:0;background:#fff}.modal-content{width:auto;margin:0;box-shadow:none}.close,.detail-actions{display:none!important}}
+  </style>
+</head>
+<body>
+  <a href="index.html">← Volver al menú principal</a>
+  <main class="container">
+    <h1>Historial de Cortes de Ruta</h1>
+    <div class="filters">
+      <div><label for="userFilter">Vendedor</label><select id="userFilter"><option value="">Todos</option></select></div>
+      <div><label for="fromFilter">Desde</label><input id="fromFilter" type="date"></div>
+      <div><label for="toFilter">Hasta</label><input id="toFilter" type="date"></div>
+      <button id="applyFiltersBtn" type="button">Filtrar</button>
+    </div>
+    <p id="historyStatus" class="muted">Cargando cortes…</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Período</th><th>Vendedor</th><th>Ruta</th><th>Ventas ($)</th><th>Abonos ($)</th><th>Total ($)</th><th>Detalle</th></tr></thead>
+        <tbody id="cutsBody"></tbody>
+      </table>
+    </div>
+  </main>
+
+  <div id="cutDetail" class="modal">
+    <div class="modal-content">
+      <span class="close" onclick="closeCutDetail()">&times;</span>
+      <div id="cutDetailContent"></div>
+      <div class="detail-actions"><button type="button" onclick="window.print()">Imprimir corte</button></div>
+    </div>
+  </div>
+
+  <script>
+    const db=firebase.firestore();
+    let routeCuts=[];
+
+    function escapeHtml(value){return String(value??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#039;')}
+    function formatMoney(value){return '$'+Number(value||0).toLocaleString('es-NI',{minimumFractionDigits:2,maximumFractionDigits:2})}
+    function formatDate(value){const date=RouteCutPolicy.asDate(value);return date?date.toLocaleString('es-NI',{timeZone:'America/Managua'}):'Inicio del historial'}
+    function day(value){const date=RouteCutPolicy.asDate(value);if(!date)return '';const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Managua',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(date);const map=Object.fromEntries(parts.map(p=>[p.type,p.value]));return `${map.year}-${map.month}-${map.day}`}
+
+    async function loadCuts(){
+      const status=document.getElementById('historyStatus');
+      try{
+        const snapshot=await db.collection(RouteCutPolicy.COLLECTION).orderBy('finAt','desc').get({source:'server'});
+        routeCuts=snapshot.docs.map(doc=>({id:doc.id,...doc.data()})).filter(cut=>cut.estado==='completado');
+        const users=[...new Map(routeCuts.map(cut=>[cut.username,cut.fullName||cut.username])).entries()];
+        document.getElementById('userFilter').innerHTML='<option value="">Todos</option>'+users.map(([username,name])=>`<option value="${escapeHtml(username)}">${escapeHtml(name)} (${escapeHtml(username)})</option>`).join('');
+        renderCuts();
+      }catch(error){console.error(error);status.textContent='No se pudo cargar el historial: '+error.message}
+    }
+
+    function filteredCuts(){
+      const username=document.getElementById('userFilter').value;
+      const from=document.getElementById('fromFilter').value;
+      const to=document.getElementById('toFilter').value;
+      return routeCuts.filter(cut=>(!username||cut.username===username)&&(!from||day(cut.finAt)>=from)&&(!to||day(cut.finAt)<=to));
+    }
+
+    function renderCuts(){
+      const cuts=filteredCuts();
+      const body=document.getElementById('cutsBody');
+      body.innerHTML=cuts.map(cut=>{
+        const summary=cut.resumen||RouteCutPolicy.summarize([]);
+        return `<tr><td>${escapeHtml(formatDate(cut.inicioAt))}<br>hasta<br>${escapeHtml(formatDate(cut.finAt))}</td><td>${escapeHtml(cut.fullName||cut.username)}<br><small>${escapeHtml(cut.username)}</small></td><td>${escapeHtml(cut.userLocation||'N/A')}</td><td>${formatMoney(summary.totalVentas?.monto)}</td><td>${formatMoney(summary.totalAbonos?.monto)}</td><td><strong>${formatMoney(summary.totalGeneral)}</strong></td><td><button type="button" onclick="showCutDetail('${cut.id}')">Ver</button></td></tr>`
+      }).join('')||'<tr><td colspan="7">No hay cortes para los filtros seleccionados.</td></tr>';
+      document.getElementById('historyStatus').textContent=`${cuts.length} corte(s) encontrado(s).`;
+    }
+
+    function showCutDetail(id){
+      const cut=routeCuts.find(item=>item.id===id);if(!cut)return;
+      const summary=cut.resumen||RouteCutPolicy.summarize([]);
+      const cards=RouteCutPolicy.CATEGORY_ORDER.map(key=>`<div class="summary-card"><strong>${escapeHtml(RouteCutPolicy.CATEGORY_LABELS[key])}</strong><br>${summary[key]?.cantidad||0} movimiento(s) — ${formatMoney(summary[key]?.monto)}</div>`).join('');
+      const movements=(cut.movimientos||[]).map(item=>`<tr><td>${escapeHtml(formatDate(item.fecha))}</td><td>${escapeHtml(item.tipo)}</td><td>${escapeHtml(item.referencia)}</td><td>${escapeHtml(item.metodoPago)}</td><td>${formatMoney(item.monto)}</td></tr>`).join('')||'<tr><td colspan="5">Sin movimientos guardados.</td></tr>';
+      document.getElementById('cutDetailContent').innerHTML=`<h2>Corte de Ruta</h2><p><strong>Código:</strong> ${escapeHtml(cut.id)}</p><p><strong>Vendedor:</strong> ${escapeHtml(cut.fullName||cut.username)} (${escapeHtml(cut.username)})</p><p><strong>Ruta:</strong> ${escapeHtml(cut.userLocation||'N/A')}</p><p><strong>Período:</strong> ${escapeHtml(formatDate(cut.inicioAt))} — ${escapeHtml(formatDate(cut.finAt))}</p><div class="summary-grid">${cards}</div><h3>Total general recibido: ${formatMoney(summary.totalGeneral)}</h3><div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Tipo</th><th>Referencia</th><th>Método</th><th>Monto</th></tr></thead><tbody>${movements}</tbody></table></div>`;
+      document.getElementById('cutDetail').style.display='block';
+    }
+    function closeCutDetail(){document.getElementById('cutDetail').style.display='none'}
+    document.getElementById('applyFiltersBtn').onclick=renderCuts;
+    document.getElementById('cutDetail').onclick=event=>{if(event.target.id==='cutDetail')closeCutDetail()};
+    window.onload=loadCuts;
+  </script>
+  <script type="module">import{requireAccess}from'./auth.js';requireAccess('reportecortesruta');</script>
+</body>
+</html>

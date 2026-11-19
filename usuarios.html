@@ -10,6 +10,7 @@
   <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-firestore.js"></script>
   <!-- Tu archivo de configuración -->
   <script src="https://facturacionweb.github.io/facturacionweb/firebase-config.js"></script>
+  <script src="./audit-service.js"></script>
 
   <style>
     body{font-family:Arial,Helvetica,sans-serif;padding:20px;background:#f4f4f4}
@@ -98,17 +99,23 @@
       {key:'articulos',label:'Administrar Artículos',group:'Administración'},
       {key:'tasascambio',label:'Administrar tasas de cambio',group:'Administración'},
       {key:'facturas',label:'Facturar',group:'Operaciones'},
+      {key:'garantias',label:'Gestionar garantías',group:'Operaciones'},
       {key:'abonar',label:'Abonar',group:'Operaciones'},
       {key:'notascredito',label:'Notas de Crédito',group:'Operaciones'},
-      {key:'cargamasivaimei',label:'Carga IMEIs x Ruta',group:'Operaciones'},
+      {key:'cargamasivaimei',label:'Transferencias de IMEI entre rutas',group:'Operaciones'},
+      {key:'generartransferenciasimei',label:'Generar transferencias de IMEI',group:'Operaciones'},
       {key:'buscar',label:'Buscar Item',group:'Operaciones'},
       {key:'autorizacionescredito',label:'Autorizar ventas a crédito con mora',group:'Autorizaciones'},
       {key:'autorizacionesanulacion',label:'Autorizar anulación de facturas',group:'Autorizaciones'},
+      {key:'autorizacionesretiroitems',label:'Autorizar retiro de items de facturas',group:'Autorizaciones'},
       {key:'autorizacionesdescuentos',label:'Autorizar descuentos de facturas',group:'Autorizaciones'},
+      {key:'autorizacionescortesruta',label:'Autorizar cortes de ruta',group:'Autorizaciones'},
       {key:'reportearticulos',label:'Reporte Artículos',group:'Reportes'},
       {key:'reportearticulosxruta',label:'Reporte por Ruta',group:'Reportes'},
       {key:'reporteestadoscuenta',label:'Estado de Cuenta',group:'Reportes'},
       {key:'reportefacturas',label:'Reporte Facturas',group:'Reportes'},
+      {key:'reportecortesruta',label:'Historial de Cortes de Ruta',group:'Reportes'},
+      {key:'reporteauditoria',label:'Auditoría del sistema',group:'Reportes'},
       {key:'dashboard',label:'Dashboard Ventas',group:'Reportes'}
     ];
 

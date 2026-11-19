@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Gestión de Garantías</title>
+  <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-app.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-firestore.js"></script>
+  <script src="./firebase-config.js"></script>
+  <script src="./audit-service.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js"></script>
+  <script src="./warranty-policy.js"></script>
+  <script src="./warranty-service.js"></script>
+  <script>
+    (function requireWarrantyAccess(){
+      let current=null;
+      try{current=JSON.parse(sessionStorage.getItem('currentUser')||'null')}catch(error){}
+      if(!current?.allowedPages?.includes('garantias')){
+        alert(current?'Sin permiso para gestionar garantías.':'Debe iniciar sesión.');
+        window.location.href='index.html';
+        throw new Error('blocked');
+      }
+    })();
+  </script>
+  <style>
+    *{box-sizing:border-box}body{margin:0;padding:20px;font-family:Arial,sans-serif;background:#f4f6f8;color:#182230}a{color:#0f5fa8;font-weight:bold;text-decoration:none}
+    main{max-width:1200px;margin:18px auto}.page-header{display:flex;justify-content:space-between;align-items:end;gap:15px;margin-bottom:18px}.page-header h1{margin:0}.page-header p{margin:6px 0 0;color:#667085}
+    .tabs{display:flex;gap:6px;border-bottom:1px solid #cfd7e3;margin-bottom:18px}.tab{border:0;border-radius:7px 7px 0 0;background:#dfe6ee;color:#25364a;padding:11px 18px;font-weight:bold;cursor:pointer}.tab.active{background:#1261a0;color:#fff}
+    .panel{display:none}.panel.active{display:block}.card{background:#fff;border:1px solid #d8dee9;border-radius:9px;padding:20px;margin-bottom:18px;box-shadow:0 5px 18px rgba(15,23,42,.06)}
+    .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px}.full{grid-column:1/-1}.field label{display:block;font-weight:bold;margin-bottom:6px;color:#344054}.field input,.field select,.field textarea,.filters input,.filters select{width:100%;padding:10px 11px;border:1px solid #bfc9d7;border-radius:6px;font:inherit;background:#fff}.field textarea{min-height:105px;resize:vertical}.field small{display:block;color:#667085;margin-top:5px}
+    .client-results{margin-top:8px;border:1px solid #d0d8e4;border-radius:6px;max-height:180px;overflow:auto}.client-result{display:block;width:100%;padding:10px;text-align:left;background:#fff;color:#182230;border:0;border-bottom:1px solid #edf0f4;cursor:pointer}.client-result strong{color:#101828}.client-result small{color:#475467}.client-result:hover{background:#eef6ff}.client-selected{padding:12px;background:#eef7ff;color:#182230;border:1px solid #a9d0f5;border-radius:6px;margin-top:10px}.client-selected strong{color:#101828}.muted{color:#667085}.actions{display:flex;gap:9px;flex-wrap:wrap;margin-top:16px}button{font:inherit;border:0;border-radius:6px;padding:10px 14px;cursor:pointer;background:#667085;color:#fff;font-weight:bold}button.primary{background:#1261a0}button.success{background:#16834b}button.danger{background:#b42318}button.secondary{background:#667085}button:disabled{opacity:.55;cursor:default}
+    .summary-intro{margin:0 0 10px;color:#475467}.summary-intro strong{color:#182230}.summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:15px}.summary-card{padding:14px;border-radius:8px;background:#fff;color:#344054;border:1px solid #d8dee9;text-align:center;cursor:pointer}.summary-card:hover{background:#eef6ff}.summary-card strong{display:block;font-size:1.65rem;margin-top:5px;color:#1261a0}
+    .filters{display:grid;grid-template-columns:1.5fr 1fr auto;gap:10px;align-items:end}.filters label{display:block;font-weight:bold;margin-bottom:5px}.table-wrap{overflow:auto}table{width:100%;border-collapse:collapse}th,td{border:1px solid #d7dde6;padding:9px;text-align:left;vertical-align:top}th{background:#27364a;color:#fff}.pill{display:inline-block;border-radius:999px;padding:4px 9px;font-size:12px;font-weight:bold;white-space:nowrap}.recibida{background:#e9f2ff;color:#175cd3}.en_taller{background:#fff4e5;color:#b54708}.pendiente_entrega{background:#ecfdf3;color:#027a48}.entregada{background:#f2f4f7;color:#475467}
+    .modal{display:none;position:fixed;z-index:3000;inset:0;background:rgba(0,0,0,.58);overflow:auto;padding:20px}.modal.open{display:block}.modal-content{max-width:960px;margin:15px auto;background:#fff;border-radius:10px;padding:22px;position:relative}.close{position:absolute;right:15px;top:8px;font-size:28px;cursor:pointer}.detail-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 18px}.detail-section{border-top:1px solid #d9dfe8;margin-top:15px;padding-top:12px}.history{padding-left:20px}.history li{margin-bottom:8px}.signature{margin-top:70px;display:grid;grid-template-columns:1fr 1fr;gap:60px;text-align:center}.signature div{border-top:1px solid #222;padding-top:7px}.action-form{margin-top:18px;padding:15px;border:1px solid #d7dde6;border-radius:7px;background:#f8fafc}.action-form h3{margin-top:0}.hidden{display:none!important}.sharing .no-share{display:none!important}
+    @media(max-width:760px){body{padding:12px}.page-header,.grid,.detail-grid,.filters{display:block}.field,.filters>div{margin-bottom:12px}.summary{grid-template-columns:repeat(2,1fr)}.actions button{width:100%}.modal{padding:5px}.modal-content{margin:5px auto;padding:17px}.signature{grid-template-columns:1fr;gap:50px}}
+    @media print{body *{visibility:hidden}.modal.open,.modal.open *{visibility:visible}.modal.open{display:block;position:absolute;inset:0;background:#fff;padding:0}.modal-content{max-width:none;margin:0;padding:0;border-radius:0}.close,.no-print,.action-form{display:none!important}.signature{display:grid}.detail-section{break-inside:avoid}}
+  </style>
+</head>
+<body>
+  <a href="index.html">← Volver al menú principal</a>
+  <main>
+    <header class="page-header"><div><h1>🛠️ Gestión de Garantías</h1><p>Registre la recepción y dé seguimiento al equipo hasta su entrega.</p></div></header>
+    <nav class="tabs" aria-label="Secciones de garantías">
+      <button id="registerTab" class="tab active" type="button">Registrar garantía</button>
+      <button id="reportTab" class="tab" type="button">Reporte y seguimiento</button>
+    </nav>
+
+    <section id="registerPanel" class="panel active">
+      <form id="warrantyForm" class="card">
+        <h2>Recepción del equipo</h2>
+        <div class="grid">
+          <div class="field full"><label for="clientSearch">Buscar cliente</label><input id="clientSearch" autocomplete="off" placeholder="Escriba el nombre o la tienda"><div id="clientResults" class="client-results hidden"></div><div id="selectedClient" class="client-selected hidden"></div><input id="clientId" type="hidden"></div>
+          <div class="field"><label for="cedula">Número de cédula</label><input id="cedula" maxlength="80" required></div>
+          <div class="field"><label for="imei">IMEI del teléfono</label><input id="imei" maxlength="80" required></div>
+          <div class="field"><label for="fechaCompra">Fecha de compra</label><input id="fechaCompra" type="date" required></div>
+          <div class="field"><label for="contrasenaEquipo">Contraseña del teléfono</label><input id="contrasenaEquipo" maxlength="500" required></div>
+          <div class="field full"><label for="fallaReportada">Falla reportada</label><textarea id="fallaReportada" maxlength="4000" required></textarea></div>
+          <div class="field"><label for="icloudUsuario">Usuario de iCloud</label><input id="icloudUsuario" maxlength="500"><small>Opcional; aplica principalmente a iPhone.</small></div>
+          <div class="field"><label for="icloudContrasena">Contraseña de iCloud</label><input id="icloudContrasena" maxlength="500"><small>Opcional.</small></div>
+        </div>
+        <div class="actions"><button id="saveWarrantyBtn" class="primary" type="submit">Guardar y compartir por WhatsApp</button></div>
+        <p id="formStatus" role="status" aria-live="polite"></p>
+      </form>
+    </section>
+
+    <section id="reportPanel" class="panel">
+      <p class="summary-intro"><strong>Resumen por estado:</strong> cada indicador muestra la cantidad de equipos que se encuentran actualmente en esa etapa. Puede seleccionar un indicador para filtrar el reporte.</p>
+      <div class="summary">
+        <button class="summary-card" type="button" data-state="recibida">Recibidos<strong id="countReceived">0</strong></button>
+        <button class="summary-card" type="button" data-state="en_taller">En taller<strong id="countWorkshop">0</strong></button>
+        <button class="summary-card" type="button" data-state="pendiente_entrega">Pendientes de entrega<strong id="countReady">0</strong></button>
+        <button class="summary-card" type="button" data-state="entregada">Entregados<strong id="countDelivered">0</strong></button>
+      </div>
+      <div class="card">
+        <div class="filters">
+          <div><label for="warrantySearch">Buscar</label><input id="warrantySearch" placeholder="Solicitud, cliente, cédula o IMEI"></div>
+          <div><label for="stateFilter">Estado</label><select id="stateFilter"><option value="">Todos</option><option value="recibida">Recibidos</option><option value="en_taller">En taller</option><option value="pendiente_entrega">Pendientes de entrega</option><option value="entregada">Entregados</option></select></div>
+          <button id="refreshWarrantiesBtn" class="secondary" type="button">Actualizar</button>
+        </div>
+        <p id="reportStatus" class="muted" role="status" aria-live="polite">Cargando garantías…</p>
+        <div class="table-wrap"><table><thead><tr><th>Solicitud</th><th>Fecha</th><th>Cliente</th><th>IMEI</th><th>Estado</th><th>Taller / Resolución</th><th>Acción</th></tr></thead><tbody id="warrantiesBody"></tbody></table></div>
+      </div>
+    </section>
+  </main>
+
+  <div id="detailModal" class="modal" aria-hidden="true"><div class="modal-content"><button id="closeDetailBtn" class="close no-print" type="button" aria-label="Cerrar">×</button><div id="warrantyDocument"></div><div id="detailActions" class="actions no-print no-share"></div><div id="workflowForm" class="action-form no-print no-share hidden"></div><p id="detailStatus" class="no-print" role="status" aria-live="polite"></p></div></div>
+
+  <script src="./warranty-page.js"></script>
+</body>
+</html>

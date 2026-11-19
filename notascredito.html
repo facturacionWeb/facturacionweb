@@ -9,47 +9,177 @@
   <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-app.js"></script>
   <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-firestore.js"></script>
   <script src="https://facturacionweb.github.io/facturacionweb/firebase-config.js"></script>
+  <script src="./audit-service.js"></script>
   <!-- jQuery y Select2 -->
   <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
   <link href="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/css/select2.min.css" rel="stylesheet" />
   <script src="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js"></script>
 
   <style>
-    body { font-family: Arial, sans-serif; padding: 20px; }
-    .container { max-width: 800px; margin: 0 auto; }
-    input, select, button, label { margin: 10px 0; display: block; width: 100%; padding: 10px; }
-    table { width: 100%; border-collapse: collapse; margin-top: 20px; }
-    th, td { border: 1px solid black; padding: 10px; text-align: center; }
-    .acciones button { margin: 0 4px; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px;
+      font-family: Arial, sans-serif;
+      color: #182230;
+      background: #f4f6f8;
+    }
+    .back-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      color: #0f5fa8;
+      font-weight: 700;
+      text-decoration: none;
+    }
+    .back-link:hover { text-decoration: underline; }
+    .container { max-width: 1120px; margin: 20px auto 0; }
+    .page-header { margin-bottom: 20px; }
+    .page-header h1 { margin: 0; font-size: 32px; }
+    .page-header p { margin: 7px 0 0; color: #667085; }
+    .card {
+      margin-bottom: 20px;
+      padding: 22px;
+      border: 1px solid #d8dee9;
+      border-radius: 10px;
+      background: #fff;
+      box-shadow: 0 7px 22px rgba(15, 23, 42, .07);
+    }
+    .card h2 { margin: 0 0 17px; font-size: 21px; }
+    .form-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.5fr) minmax(220px, .7fr);
+      gap: 16px;
+    }
+    .field-client { grid-column: 1 / -1; }
+    .field label {
+      display: block;
+      width: auto;
+      margin: 0 0 7px;
+      padding: 0;
+      color: #344054;
+      font-weight: 700;
+    }
+    input, select {
+      display: block;
+      width: 100%;
+      min-height: 44px;
+      margin: 0;
+      padding: 10px 12px;
+      border: 1px solid #bfc9d7;
+      border-radius: 7px;
+      background: #fff;
+      color: #182230;
+      font: inherit;
+    }
+    input:focus, select:focus {
+      outline: 3px solid rgba(15, 95, 168, .14);
+      border-color: #0f5fa8;
+    }
+    .select2-container { width: 100% !important; }
+    .select2-container .select2-selection--single {
+      height: 44px;
+      border: 1px solid #bfc9d7;
+      border-radius: 7px;
+    }
+    .select2-container .select2-selection--single .select2-selection__rendered {
+      line-height: 42px;
+      padding-left: 12px;
+      color: #182230;
+    }
+    .select2-container .select2-selection--single .select2-selection__arrow { height: 42px; }
+    .form-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 18px; }
+    button {
+      width: auto;
+      margin: 0;
+      padding: 10px 16px;
+      border: 0;
+      border-radius: 7px;
+      color: #fff;
+      background: #667085;
+      font: inherit;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    button:hover { filter: brightness(.94); }
+    button.primary { background: #0f5fa8; }
+    button.secondary { background: #667085; }
+    .table-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+    .table-heading p { margin: 0 0 17px; color: #667085; font-size: 14px; }
+    .table-wrap { overflow-x: auto; border: 1px solid #d8dee9; border-radius: 8px; }
+    table { width: 100%; min-width: 850px; border-collapse: collapse; background: #fff; }
+    th, td { padding: 11px 12px; border-bottom: 1px solid #d8dee9; text-align: left; vertical-align: middle; }
+    th { color: #fff; background: #27364a; font-size: 14px; white-space: nowrap; }
+    tbody tr:hover { background: #f7faff; }
+    tbody tr:last-child td { border-bottom: 0; }
+    td:nth-child(4), th:nth-child(4) { text-align: right; white-space: nowrap; }
+    td:nth-child(5), th:nth-child(5) { text-align: center; }
+    .acciones { white-space: nowrap; }
+    .acciones button { display: inline-block; margin: 2px 4px 2px 0; padding: 8px 11px; font-size: 13px; }
+    .acciones button:first-child { background: #0f5fa8; }
+    .acciones button:last-child { background: #b42318; }
+    @media (max-width: 700px) {
+      body { padding: 14px; }
+      .page-header h1 { font-size: 27px; }
+      .card { padding: 16px; }
+      .form-grid { grid-template-columns: 1fr; }
+      .field-client { grid-column: auto; }
+      .form-actions button { width: 100%; }
+      .table-heading { display: block; }
+    }
   </style>
 </head>
 <body>
-  <a href="index.html">Volver a la Página Principal</a>
+  <a class="back-link" href="index.html">← Volver al menú principal</a>
   <div class="container">
-    <h1>Notas de Crédito</h1>
+    <header class="page-header">
+      <h1>📝 Notas de Crédito</h1>
+      <p>Registre, consulte y administre las notas de crédito de sus clientes.</p>
+    </header>
 
-    <label for="clienteSelect">Selecciona Cliente:</label>
-    <select id="clienteSelect"></select>
-    <input type="text" id="descripcion" placeholder="Descripción">
-    <input type="number" id="monto" placeholder="Monto de la Nota">
+    <section class="card" aria-labelledby="notaFormTitle">
+      <h2 id="notaFormTitle">Datos de la nota</h2>
+      <div class="form-grid">
+        <div class="field field-client">
+          <label for="clienteSelect">Cliente</label>
+          <select id="clienteSelect"></select>
+        </div>
+        <div class="field">
+          <label for="descripcion">Descripción</label>
+          <input type="text" id="descripcion" placeholder="Motivo o descripción de la nota">
+        </div>
+        <div class="field">
+          <label for="monto">Monto de la nota</label>
+          <input type="number" id="monto" placeholder="0.00">
+        </div>
+      </div>
+      <div class="form-actions">
+        <button class="primary" type="button" onclick="addOrUpdateNotaCredito()">Guardar nota</button>
+        <button class="secondary" type="button" onclick="limpiarCampos()">Limpiar campos</button>
+      </div>
+    </section>
 
-    <button onclick="addOrUpdateNotaCredito()">Agregar / Actualizar Nota</button>
-    <button onclick="limpiarCampos()">Limpiar</button>
-
-    <h2>Notas Registradas</h2>
-    <table>
-      <thead>
-        <tr>
-          <th>Código</th>
-          <th>Cliente</th>
-          <th>Descripción</th>
-          <th>Monto</th>
-          <th>Abono Asociado</th>
-          <th>Acciones</th>
-        </tr>
-      </thead>
-      <tbody id="tablaNotas"></tbody>
-    </table>
+    <section class="card" aria-labelledby="notasTableTitle">
+      <div class="table-heading">
+        <h2 id="notasTableTitle">Notas registradas</h2>
+        <p>Las notas asociadas a un abono no pueden eliminarse.</p>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Código</th>
+              <th>Cliente</th>
+              <th>Descripción</th>
+              <th>Monto</th>
+              <th>Abono asociado</th>
+              <th>Acciones</th>
+            </tr>
+          </thead>
+          <tbody id="tablaNotas"></tbody>
+        </table>
+      </div>
+    </section>
   </div>
 
   <script>
@@ -109,7 +239,7 @@
               <td>${nota.codigo}</td>
               <td>${clienteNombre}</td>
               <td>${nota.descripcion}</td>
-              <td>C$ ${nota.monto.toFixed(2)}</td>
+              <td>$ ${nota.monto.toFixed(2)}</td>
               <td>${nota.abonoId || '-'}</td>
               <td class="acciones">
                 <button onclick="editarNota('${doc.id}')">Editar</button>

@@ -2,285 +2,92 @@
 <html lang="es">
 <head>
   <meta charset="UTF-8">
-  <title>Carga Masiva de IMEIs a Rutas 🚀📱</title>
-  <!-- Firebase SDK -->
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Transferencias de IMEI entre rutas</title>
   <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-app.js"></script>
   <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-firestore.js"></script>
-  <!-- Configuración de Firebase -->
   <script src="https://facturacionweb.github.io/facturacionweb/firebase-config.js"></script>
-  
+  <script src="./audit-service.js"></script>
+  <script src="./route-transfer-policy.js"></script>
+  <script src="./route-transfer-service.js"></script>
   <style>
-    /* Estilos básicos para la página */
-    body {
-      font-family: Arial, sans-serif;
-      padding: 20px;
-    }
-    h1 {
-      text-align: center;
-    }
-    label {
-      font-weight: bold;
-      margin-right: 10px;
-    }
-    select, input[type="text"] {
-      padding: 5px;
-      margin-bottom: 20px;
-      width: 100%;
-      box-sizing: border-box;
-    }
-    table {
-      width: 100%;
-      border-collapse: collapse;
-      margin-top: 10px;
-    }
-    th, td {
-      border: 1px solid #ccc;
-      padding: 8px;
-      text-align: center;
-    }
-    th {
-      background-color: #f2f2f2;
-    }
-    button {
-      padding: 8px 12px;
-      margin: 5px;
-      cursor: pointer;
-    }
-    /* Estilos para el modal de confirmación */
-    #confirmationModal {
-      display: none;
-      position: fixed;
-      top: 0; left: 0;
-      width: 100%; height: 100%;
-      background: rgba(0, 0, 0, 0.5);
-    }
-    #confirmationModal .modal-content {
-      background: white;
-      padding: 20px;
-      max-width: 400px;
-      margin: 100px auto;
-      border-radius: 8px;
-      text-align: center;
-    }
+    *{box-sizing:border-box}body{font-family:Arial,sans-serif;background:#f4f4f4;color:#222;margin:0;padding:20px}main{max-width:1150px;margin:12px auto;background:#fff;padding:24px;border-radius:10px;box-shadow:0 3px 12px rgba(0,0,0,.12)}
+    h1{margin-top:0}.tabs{display:flex;gap:8px;border-bottom:2px solid #ddd;margin:20px 0}.tab{width:auto;border:0;background:#e9ecef;padding:11px 18px;border-radius:6px 6px 0 0;cursor:pointer;font-size:15px}.tab.active{background:#2f6f9f;color:#fff}.panel[hidden]{display:none}
+    .form-grid{display:grid;grid-template-columns:repeat(2,minmax(180px,1fr));gap:14px}.field label{display:block;font-weight:bold;margin-bottom:5px}.field select,.field input,.field textarea,select,input,textarea{width:100%;padding:9px;border:1px solid #bbb;border-radius:5px;font:inherit}textarea{min-height:80px;resize:vertical}
+    .scan-row{display:grid;grid-template-columns:1fr auto;gap:8px;margin:16px 0}.scan-row button{margin:0}button{padding:9px 14px;border:0;border-radius:5px;background:#2f6f9f;color:#fff;cursor:pointer;font:inherit}button:hover{filter:brightness(.92)}button:disabled{opacity:.55;cursor:default}.secondary{background:#6c757d}.danger{background:#b02a37}.success{background:#198754}.small{padding:6px 9px;font-size:13px}
+    .scroll{overflow:auto}table{width:100%;border-collapse:collapse;margin:12px 0}th,td{border:1px solid #ddd;padding:9px;text-align:left;vertical-align:middle}th{background:#eee}.status{min-height:22px;color:#555;margin:10px 0;white-space:pre-line}.notice{background:#f4f7fa;border:1px solid #d5e0ea;padding:12px;border-radius:6px;line-height:1.5;white-space:pre-line}.toolbar{display:flex;align-items:end;gap:10px;flex-wrap:wrap}.toolbar .field{min-width:190px}.toolbar button{width:auto}.actions{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}.badge{display:inline-block;padding:3px 8px;border-radius:12px;background:#e9ecef;font-size:12px}.badge.received{background:#d1e7dd;color:#0f5132}.badge.pending{background:#fff3cd;color:#664d03}#transferDetail{border-top:2px solid #ddd;margin-top:24px;padding-top:18px}
+    @media(max-width:650px){body{padding:8px}main{padding:14px}.form-grid{grid-template-columns:1fr}.scan-row{grid-template-columns:1fr}.tabs{display:grid;grid-template-columns:1fr 1fr}.tab{width:100%;padding:10px 5px}.actions button{width:100%}}
+    @media print{body{background:#fff;padding:0}body>*{display:none!important}main{display:block!important;box-shadow:none;max-width:none}.tabs,#sendPanel,#receivePanel>.toolbar,#receivePanel>.scroll,#receiveStatus,.no-print,a{display:none!important}#receivePanel,#transferDetail,#printArea{display:block!important}}
   </style>
 </head>
 <body>
-  <h1>Carga Masiva de IMEIs a Rutas 🚀🚀</h1>
-  
-  <!-- Selector de Ruta -->
-  <div>
-    <label for="routeSelector">Selecciona la Ruta:</label>
-    <select id="routeSelector">
-      <option value="">Seleccione una ruta</option>
-      <option value="1">1</option>
-      <option value="2">2</option>
-      <option value="3">3</option>
-      <option value="4">4</option>
-      <option value="5">5</option>
-      <option value="6">6</option>
-      <option value="7">7</option>
-      <option value="8">8</option>
-      <option value="9">9</option>
-      <option value="10">10</option>
-    </select>
-  </div>
-  
-  <!-- Input para escanear/ingresar IMEI -->
-  <div>
-    <input type="text" id="imeiInput" placeholder="Escanea el IMEI aquí... 🔍" autofocus>
-  </div>
-  
-  <!-- Tabla de previsualización de IMEIs -->
-  <h3>Previsualización de IMEIs a asociar 📋</h3>
-  <table>
-    <thead>
-      <tr>
-        <th>IMEI</th>
-        <th>Acción</th>
-      </tr>
-    </thead>
-    <tbody id="imeiPreviewTable">
-      <!-- Aquí se irán agregando los IMEIs escaneados -->
-    </tbody>
-  </table>
-  
-  <!-- Botón para guardar todos los IMEIs -->
-  <button id="saveAllBtn">Guardar todos los IMEIs 💾</button>
-  
-  <!-- Modal para confirmar el movimiento de IMEI a una nueva ruta -->
-  <div id="confirmationModal">
-    <div class="modal-content">
-      <p id="modalMessage"></p>
-      <button id="modalConfirmBtn">Sí, mover 👍</button>
-      <button id="modalCancelBtn">Cancelar ❌</button>
+  <a href="index.html">← Volver al menú principal</a>
+  <main>
+    <h1>🚚 Transferencias de IMEI entre rutas</h1>
+    <p>Los IMEI se cargan a la ruta de destino únicamente cuando el usuario receptor confirma cada artículo.</p>
+    <div class="tabs" role="tablist">
+      <button id="sendTab" class="tab active" type="button" role="tab" aria-selected="true">📤 Generar transferencia</button>
+      <button id="receiveTab" class="tab" type="button" role="tab" aria-selected="false">📥 Recibir transferencia</button>
     </div>
-  </div>
-  
+    <section id="sendPanel" class="panel" role="tabpanel" hidden>
+      <div class="field"><label for="destinationRoute">Ruta de destino</label><select id="destinationRoute"></select></div>
+      <div class="scan-row"><input id="sendImei" type="text" inputmode="numeric" autocomplete="off" placeholder="Escanee o escriba el IMEI"><button id="addImei" type="button">Agregar IMEI</button></div>
+      <div class="scroll"><table><thead><tr><th>Artículo</th><th>IMEI</th><th>Acción</th></tr></thead><tbody id="sendItemsBody"></tbody></table></div>
+      <div class="actions"><button id="createTransfer" class="success" type="button">Generar hoja de transferencia</button></div>
+      <div id="sendStatus" class="status" role="status"></div>
+    </section>
+    <section id="receivePanel" class="panel" role="tabpanel" hidden>
+      <div class="toolbar">
+        <div class="field"><label for="transferFilter">Mostrar</label><select id="transferFilter"><option value="activas">Pendientes de recepción</option><option value="pendiente">Pendientes</option><option value="en_recepcion">En recepción</option><option value="recibida">Recibidas</option><option value="cancelada">Canceladas</option><option value="">Todas</option></select></div>
+        <button id="refreshTransfers" class="secondary" type="button">Actualizar</button>
+      </div>
+      <div class="scroll"><table><thead><tr><th>Número</th><th>Fecha</th><th>Destino</th><th>Progreso</th><th>Estado</th><th>Detalle</th></tr></thead><tbody id="transfersBody"></tbody></table></div>
+      <div id="receiveStatus" class="status" role="status"></div>
+      <section id="transferDetail" hidden>
+        <div id="printArea">
+          <h2 id="detailTitle"></h2><div id="detailInfo" class="notice"></div>
+          <div class="scan-row no-print"><input id="receiveImei" type="text" inputmode="numeric" autocomplete="off" placeholder="Escanee el IMEI encontrado"><button id="acceptScannedImei" class="success" type="button">Aceptar IMEI</button></div>
+          <div class="scroll"><table><thead><tr><th>Artículo</th><th>IMEI</th><th>Estado</th><th>Recibido por</th><th class="no-print">Acción</th></tr></thead><tbody id="detailItemsBody"></tbody></table></div>
+          <div class="field no-print"><label for="transferObservation">Observación</label><textarea id="transferObservation" maxlength="2000" placeholder="Registre aquí cualquier diferencia o comentario"></textarea></div>
+        </div>
+        <div class="actions no-print"><button id="saveObservation" class="secondary" type="button">Guardar observación</button><button id="printTransfer" type="button">Imprimir hoja</button><button id="cancelTransfer" class="danger" type="button" hidden>Cancelar transferencia</button></div>
+        <div id="detailStatus" class="status" role="status"></div>
+      </section>
+    </section>
+  </main>
   <script>
-    //Inicializamos Firestore 😎
-    const db = firebase.firestore();
-    let pendingIMEIs = []; // Lista de IMEIs pendientes para asociar
-    
-    // Función para actualizar la tabla de previsualización
-    function updatePreviewTable() {
-      const tableBody = document.getElementById("imeiPreviewTable");
-      tableBody.innerHTML = "";
-      pendingIMEIs.forEach((imei, index) => {
-        const row = document.createElement("tr");
-        const cellImei = document.createElement("td");
-        cellImei.textContent = imei;
-        row.appendChild(cellImei);
-  
-        const cellAction = document.createElement("td");
-        const btnRemove = document.createElement("button");
-        btnRemove.textContent = "Eliminar ❌";
-        btnRemove.onclick = () => {
-          pendingIMEIs.splice(index, 1);
-          updatePreviewTable();
-        };
-        cellAction.appendChild(btnRemove);
-        row.appendChild(cellAction);
-  
-        tableBody.appendChild(row);
-      });
-    }
-  
-    // Capturamos el evento "Enter" en el input de IMEI para agregarlo a la lista
-    document.getElementById("imeiInput").addEventListener("keyup", function(event) {
-      if (event.key === "Enter") {
-        const imei = this.value.trim();
-        if (imei !== "") {
-          if (pendingIMEIs.includes(imei)) {
-            alert("Este IMEI ya está en la lista 😅");
-          } else {
-            pendingIMEIs.push(imei);
-            updatePreviewTable();
-          }
-          this.value = "";
-        }
-      }
-    });
-  
-    // Función para mostrar el modal de confirmación
-    function showConfirmationModal(confirmationData, callback) {
-      const modal = document.getElementById("confirmationModal");
-      const message = document.getElementById("modalMessage");
-      message.textContent = "El IMEI " + confirmationData.imei + " ya está asociado a la ruta " + confirmationData.oldRoute + ". ¿Desea moverlo a la ruta " + confirmationData.newRoute + "?";
-      modal.style.display = "block";
-      
-      // Configuramos los botones del modal
-      const confirmBtn = document.getElementById("modalConfirmBtn");
-      const cancelBtn = document.getElementById("modalCancelBtn");
-  
-      // Eliminamos cualquier listener previo para evitar duplicados
-      confirmBtn.onclick = null;
-      cancelBtn.onclick = null;
-  
-      confirmBtn.onclick = function() {
-        modal.style.display = "none";
-        callback(true);
-      };
-      cancelBtn.onclick = function() {
-        modal.style.display = "none";
-        callback(false);
-      };
-    }
-  
-    // Función para guardar todos los IMEIs pendientes
-    function saveAllIMEIs() {
-      const selectedRoute = document.getElementById("routeSelector").value;
-      if (!selectedRoute) {
-        alert("Debes seleccionar una ruta primero 😅");
-        return;
-      }
-      if (pendingIMEIs.length === 0) {
-        alert("No hay IMEIs pendientes para guardar 😬");
-        return;
-      }
-      // Procesamos cada IMEI de forma secuencial para manejar las confirmaciones
-      processIMEI(0, selectedRoute);
-    }
-  
-    // Función recursiva para procesar cada IMEI uno a uno
-    function processIMEI(index, selectedRoute) {
-      if (index >= pendingIMEIs.length) {
-        alert("¡Todos los IMEIs han sido procesados con éxito! 🚀");
-        pendingIMEIs = [];
-        updatePreviewTable();
-        return;
-      }
-      const imei = pendingIMEIs[index];
-      // Verificamos que el IMEI exista en la colección Articulos_X_IMEI
-      db.collection("Articulos_X_IMEI").where("imei", "==", imei).get().then((snapshot) => {
-        if (snapshot.empty) {
-          alert("El IMEI " + imei + " no ha sido registrado en la tabla de artículos 😬");
-          // Pasamos al siguiente IMEI
-          processIMEI(index + 1, selectedRoute);
-        } else {
-          // Obtenemos el ID del doc en Articulos_X_IMEI
-          const imeiDoc = snapshot.docs[0];
-          const imeiDocId = imeiDoc.id; 
-          
-          // Revisamos si ya existe una asociación en Articulos_X_IMEI_X_Ruta (puede tener un doc con ID igual a imeiDocId o distinto)
-          db.collection("Articulos_X_IMEI_X_Ruta").where("IMEI", "==", imei).get().then((rutaSnapshot) => {
-            if (!rutaSnapshot.empty) {
-              // El IMEI ya tiene una asociación, obtenemos la ruta actual (la primera que encontremos)
-              let doc = rutaSnapshot.docs[0];
-              let data = doc.data();
-              const currentRoute = data.Ruta;
-              if (currentRoute === selectedRoute) {
-                // Ya está en la misma ruta, pasamos al siguiente
-                processIMEI(index + 1, selectedRoute);
-              } else {
-                // Mostrar modal para confirmar el cambio de ruta
-                showConfirmationModal({imei: imei, oldRoute: currentRoute, newRoute: selectedRoute}, function(confirm) {
-                  if (confirm) {
-                    // Ahora usamos el MISMO ID que el doc de Articulos_X_IMEI
-                    db.collection("Articulos_X_IMEI_X_Ruta").doc(imeiDocId).set({
-                      ID: imeiDocId,
-                      IMEI: imei,
-                      Ruta: selectedRoute
-                    }).then(() => {
-                      console.log("IMEI " + imei + " movido a ruta " + selectedRoute + " usando ID " + imeiDocId);
-                      // Opcional: si deseas, puedes eliminar el doc anterior con ID random
-                      if (doc.id !== imeiDocId) {
-                        db.collection("Articulos_X_IMEI_X_Ruta").doc(doc.id).delete();
-                      }
-                      processIMEI(index + 1, selectedRoute);
-                    });
-                  } else {
-                    // Si se cancela, pasamos al siguiente IMEI
-                    processIMEI(index + 1, selectedRoute);
-                  }
-                });
-              }
-            } else {
-              // Si no existe asociación previa, creamos una nueva con el ID de Articulos_X_IMEI
-              db.collection("Articulos_X_IMEI_X_Ruta").doc(imeiDocId).set({
-                ID: imeiDocId,
-                IMEI: imei,
-                Ruta: selectedRoute
-              }).then(() => {
-                console.log("IMEI " + imei + " asociado a ruta " + selectedRoute + " con ID " + imeiDocId);
-                processIMEI(index + 1, selectedRoute);
-              });
-            }
-          });
-        }
-      }).catch((error) => {
-        console.error("Error al procesar el IMEI " + imei + ": ", error);
-        processIMEI(index + 1, selectedRoute);
-      });
-    }
-  
-    // Asignamos la función al botón de "Guardar todos los IMEIs"
-    document.getElementById("saveAllBtn").addEventListener("click", saveAllIMEIs);
+    (function startRouteTransfers(){
+      'use strict';
+      const db=firebase.firestore(),session=()=>JSON.parse(sessionStorage.getItem('currentUser')||'null');
+      const service=RouteTransferService.create(db,session),el=id=>document.getElementById(id);
+      const date=value=>RouteTransferPolicy.asDate(value)?.toLocaleString('es-NI',{timeZone:'America/Managua'})||'—';
+      let pendingItems=[],transfers=[],selectedTransfer=null,busy=false;
+      function canGenerate(){return session()?.allowedPages?.includes(RouteTransferPolicy.GENERATE_PERMISSION)===true;}
+      function setTab(tab){if(tab==='send'&&!canGenerate())tab='receive';const send=tab==='send';el('sendPanel').hidden=!send;el('receivePanel').hidden=send;el('sendTab').classList.toggle('active',send);el('receiveTab').classList.toggle('active',!send);el('sendTab').setAttribute('aria-selected',String(send));el('receiveTab').setAttribute('aria-selected',String(!send));if(!send)refreshTransfers();}
+      function fillRoutes(){el('destinationRoute').replaceChildren(new Option('Seleccione una ruta',''),...RouteTransferPolicy.ROUTES.filter(route=>route!=='SIN RUTA').map(route=>new Option(route,route)));}
+      function td(text){const cell=document.createElement('td');cell.textContent=text??'';return cell;}
+      function button(text,className,handler){const control=document.createElement('button');control.type='button';control.textContent=text;control.className=className||'';control.onclick=handler;return control;}
+      function renderPendingItems(){const body=el('sendItemsBody');body.replaceChildren();for(const item of pendingItems){const row=document.createElement('tr');row.append(td(`${item.marca} ${item.modelo}`.trim()||item.articleId),td(item.imei));const action=td('');action.append(button('Eliminar','danger small',()=>{pendingItems=pendingItems.filter(row=>row.imeiDocId!==item.imeiDocId);renderPendingItems();}));row.append(action);body.append(row);}const hasItems=pendingItems.length>0;el('createTransfer').disabled=busy||!hasItems;el('sendStatus').textContent=hasItems?`${pendingItems.length} IMEI preparado(s). Máximo ${RouteTransferPolicy.MAX_ITEMS}.`:'Escanee los IMEI que formarán parte de la transferencia.';}
+      async function addImei(){if(busy)return;const input=el('sendImei'),imei=input.value.trim();if(!imei)return;if(pendingItems.some(item=>item.imei===imei)){alert('Este IMEI ya está en la hoja.');input.value='';return;}busy=true;el('addImei').disabled=true;el('sendStatus').textContent=`Validando IMEI ${imei}…`;try{const item=await service.inspectImei(imei);pendingItems.push(item);input.value='';}catch(error){el('sendStatus').textContent=error.message;alert(error.message);}finally{busy=false;el('addImei').disabled=false;renderPendingItems();input.focus();}}
+      async function createTransfer(){if(busy||!pendingItems.length)return;const destination=el('destinationRoute').value;if(!destination)return alert('Seleccione la ruta de destino.');if(!confirm(`¿Generar la transferencia de ${pendingItems.length} IMEI hacia la ruta ${destination}?`))return;busy=true;el('createTransfer').disabled=true;el('sendStatus').textContent='Generando hoja de transferencia…';try{const id=await service.createTransfer(destination,pendingItems);pendingItems=[];renderPendingItems();el('destinationRoute').value='';alert('Hoja de transferencia generada. Los IMEI cambiarán de ruta conforme sean recibidos.');busy=false;setTab('receive');await refreshTransfers(id);}catch(error){el('sendStatus').textContent=error.message;alert(error.message);}finally{busy=false;renderPendingItems();}}
+      function matchesFilter(transfer){const filter=el('transferFilter').value;return filter==='activas'?['pendiente','en_recepcion'].includes(transfer.estado):!filter||transfer.estado===filter;}
+      function renderTransfers(){const body=el('transfersBody');body.replaceChildren();for(const transfer of transfers.filter(matchesFilter)){const row=document.createElement('tr');row.append(td(transfer.numero||transfer.id),td(date(transfer.creadaAt)),td(transfer.destino),td(`${transfer.recibidosCount||0}/${transfer.totalItems||transfer.items?.length||0}`),td(RouteTransferPolicy.STATUS_LABELS[transfer.estado]||transfer.estado));const action=td('');action.append(button('Ver','small',()=>showTransfer(transfer.id)));row.append(action);body.append(row);}el('receiveStatus').textContent=body.children.length?`${body.children.length} transferencia(s).`:'No hay transferencias para mostrar.';}
+      async function refreshTransfers(selectId){if(busy)return;el('refreshTransfers').disabled=true;el('receiveStatus').textContent='Cargando transferencias…';try{transfers=await service.listVisible();renderTransfers();if(selectId)await showTransfer(selectId);else if(selectedTransfer)await showTransfer(selectedTransfer.id);}catch(error){transfers=[];renderTransfers();el('receiveStatus').textContent=error.message;}finally{el('refreshTransfers').disabled=false;}}
+      function canReceive(transfer){const route=RouteTransferPolicy.normalizeRoute(session()?.userLocation||'TODOS');return ['pendiente','en_recepcion'].includes(transfer.estado)&&(route==='TODOS'||route===RouteTransferPolicy.normalizeRoute(transfer.destino));}
+      function renderTransferDetail(){const transfer=selectedTransfer,allowed=canReceive(transfer),current=session();el('transferDetail').hidden=false;el('detailTitle').textContent=`Hoja ${transfer.numero||transfer.id}`;el('detailInfo').textContent=[`Estado: ${RouteTransferPolicy.STATUS_LABELS[transfer.estado]||transfer.estado}`,`Destino: ${transfer.destino}`,`Creada: ${date(transfer.creadaAt)}`,`Enviada por: ${transfer.creadaPor?.fullName||transfer.creadaPor?.username||'—'}`,`Progreso: ${transfer.recibidosCount||0} de ${transfer.totalItems||transfer.items?.length||0}`].join('\n');const body=el('detailItemsBody');body.replaceChildren();for(const item of transfer.items||[]){const row=document.createElement('tr');row.append(td(`${item.marca} ${item.modelo}`.trim()||item.articleId),td(item.imei));const status=td(''),badge=document.createElement('span');badge.className=`badge ${item.estado==='recibido'?'received':'pending'}`;badge.textContent=RouteTransferPolicy.ITEM_STATUS_LABELS[item.estado]||item.estado;status.append(badge);row.append(status);row.append(td(item.recibidoPor?`${item.recibidoPor.fullName||item.recibidoPor.username} · ${date(item.recibidoAt)}`:'—'));const action=td('');action.className='no-print';if(item.estado!=='recibido'&&allowed)action.append(button('Aceptar','success small',()=>acceptImei(item.imei)));row.append(action);body.append(row);}el('receiveImei').disabled=!allowed;el('acceptScannedImei').disabled=!allowed;el('transferObservation').value=transfer.observacion||'';el('cancelTransfer').hidden=!(transfer.estado==='pendiente'&&Number(transfer.recibidosCount||0)===0&&transfer.creadaPor?.username===current?.username);el('detailStatus').textContent=allowed?'Escanee cada IMEI conforme lo encuentre físicamente.':'Esta transferencia está disponible únicamente para consulta.';}
+      async function showTransfer(id){try{selectedTransfer=await service.getTransfer(id);renderTransferDetail();}catch(error){selectedTransfer=null;el('transferDetail').hidden=true;alert(error.message);}}
+      async function acceptImei(value){if(busy||!selectedTransfer)return;const imei=String(value||el('receiveImei').value).trim();if(!imei)return;busy=true;el('detailStatus').textContent=`Recibiendo IMEI ${imei}…`;try{await service.acceptItem(selectedTransfer.id,imei);el('receiveImei').value='';busy=false;await refreshTransfers(selectedTransfer.id);}catch(error){el('detailStatus').textContent=error.message;alert(error.message);}finally{busy=false;el('receiveImei').focus();}}
+      async function saveObservation(){if(!selectedTransfer||busy)return;busy=true;try{await service.saveObservation(selectedTransfer.id,el('transferObservation').value);busy=false;await refreshTransfers(selectedTransfer.id);el('detailStatus').textContent='Observación guardada.';}catch(error){alert(error.message);}finally{busy=false;}}
+      async function cancelTransfer(){if(!selectedTransfer||busy||!confirm('¿Cancelar esta transferencia? Los IMEI conservarán su ruta actual.'))return;busy=true;try{await service.cancelTransfer(selectedTransfer.id);busy=false;await refreshTransfers(selectedTransfer.id);}catch(error){alert(error.message);}finally{busy=false;}}
+      el('sendTab').onclick=()=>setTab('send');el('receiveTab').onclick=()=>setTab('receive');el('addImei').onclick=addImei;el('sendImei').addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();addImei();}});el('createTransfer').onclick=createTransfer;el('refreshTransfers').onclick=()=>refreshTransfers();el('transferFilter').onchange=renderTransfers;el('acceptScannedImei').onclick=()=>acceptImei();el('receiveImei').addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();acceptImei();}});el('saveObservation').onclick=saveObservation;el('cancelTransfer').onclick=cancelTransfer;el('printTransfer').onclick=()=>window.print();el('sendTab').hidden=!canGenerate();fillRoutes();renderPendingItems();setTab(canGenerate()?'send':'receive');
+    })();
   </script>
-
-  <script type="module">
-    import {requireAccess} from './auth.js';
-    requireAccess('cargamasivaimei');  
-  </script>  
-  
+  <script>
+    (function requireTransferAccess(){
+      const current=JSON.parse(sessionStorage.getItem('currentUser')||'null');
+      if(!current){alert('Debe iniciar sesión.');location.href='index.html';return;}
+      if(!current.allowedPages?.includes('cargamasivaimei')){alert('No tiene permiso para acceder a esta página.');location.href='index.html';}
+    })();
+  </script>
 </body>
 </html>

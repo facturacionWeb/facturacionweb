@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Autorizaciones de retiro de items</title>
+  <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-app.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-firestore.js"></script>
+  <script src="./firebase-config.js"></script><script src="./audit-service.js"></script><script src="./exchange-rate-policy.js"></script>
+  <script src="./invoice-item-removal-policy.js"></script><script src="./invoice-item-removal-service.js"></script>
+  <style>
+    *{box-sizing:border-box}body{font-family:Arial,sans-serif;background:#f4f6f8;margin:0;padding:20px;color:#182230}a{color:#0f5fa8;font-weight:bold;text-decoration:none}main{max-width:1120px;margin:20px auto;background:#fff;padding:24px;border-radius:9px;box-shadow:0 5px 18px rgba(15,23,42,.08)}h1{margin-top:0}button,select,textarea{font:inherit;padding:10px;border:1px solid #bfc9d7;border-radius:6px;margin:5px 0}button{cursor:pointer;background:#0f5fa8;color:#fff;border:0;font-weight:bold}button:disabled{opacity:.55;cursor:default}table{width:100%;border-collapse:collapse;margin:16px 0}th,td{border:1px solid #d7dde6;padding:10px;text-align:left;vertical-align:top}th{background:#27364a;color:#fff}.scroll{overflow:auto}.notice{white-space:pre-line;background:#f5f7f9;padding:14px;border-radius:6px}.detail{border-top:2px solid #d8dee9;margin-top:24px;padding-top:18px}textarea{display:block;width:100%;min-height:90px}.approve{background:#16834b}.reject{background:#b42318}#decisionError{color:#b42318;white-space:pre-line}
+  </style>
+</head>
+<body><a href="index.html">← Volver al menú principal</a><main>
+  <h1>Autorizaciones de retiro de items</h1><p>La aprobación elimina únicamente el IMEI solicitado de la factura, recalcula sus montos y devuelve el equipo al inventario.</p>
+  <label for="requestFilter"><strong>Mostrar:</strong></label>
+  <select id="requestFilter"><option value="pendiente">Pendientes</option><option value="aprobada">Aprobadas</option><option value="rechazada">Rechazadas</option><option value="cancelada">Canceladas</option><option value="">Todas</option></select>
+  <button id="refreshList" type="button">Actualizar solicitudes</button><p id="listStatus" role="status" aria-live="polite"></p>
+  <div class="scroll"><table><thead><tr><th>Fecha</th><th>Factura</th><th>Cliente</th><th>IMEI / Artículo</th><th>Solicitante</th><th>Estado</th><th>Detalle</th></tr></thead><tbody id="requestsBody"></tbody></table></div>
+  <section id="detail" class="detail" hidden><h2 id="detailTitle"></h2><p id="requestInfo" class="notice"></p>
+    <h3>Item solicitado</h3><div class="scroll"><table><thead><tr><th>Artículo</th><th>IMEI</th><th>Precio</th><th>Descuento</th><th>Total</th></tr></thead><tbody id="itemBody"></tbody></table></div>
+    <p id="amountSummary"></p><fieldset id="decisionForm"><legend>Resolver solicitud</legend><label for="decisionObservation">Observación obligatoria:</label><textarea id="decisionObservation" maxlength="2000"></textarea>
+      <button id="approveRequest" class="approve" type="button">Aprobar retiro</button><button id="rejectRequest" class="reject" type="button">Rechazar</button></fieldset><p id="decisionError" role="status" aria-live="polite"></p>
+  </section>
+  </main><script src="./invoice-item-removal-review.js"></script>
+</body></html>

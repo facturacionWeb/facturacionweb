@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Autorizaciones de Cortes de Ruta</title>
+  <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-app.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-firestore.js"></script>
+  <script src="https://facturacionweb.github.io/facturacionweb/firebase-config.js"></script>
+  <script src="./audit-service.js"></script>
+  <script src="./route-cut-policy.js"></script>
+  <script src="./route-cut-authorization-service.js"></script>
+  <style>
+    body{font-family:Arial,sans-serif;background:#f4f4f4;margin:20px;color:#222}main{max-width:1150px;margin:20px auto;background:#fff;padding:24px;border-radius:8px}
+    button,select,textarea{font:inherit;padding:10px;margin:6px 0}button{cursor:pointer}button:disabled{opacity:.6;cursor:default}table{width:100%;border-collapse:collapse;margin:16px 0}th,td{border:1px solid #ddd;padding:9px;text-align:left}th{background:#eee}.scroll{overflow:auto}
+    #detail{border-top:2px solid #ddd;margin-top:24px}.notice{white-space:pre-line;background:#f5f7f9;padding:14px;border-radius:6px}textarea{display:block;width:100%;box-sizing:border-box;min-height:90px}.approve{background:#167344;color:#fff;border:0}.reject{background:#a22;color:#fff;border:0}#decisionError{color:#a00;white-space:pre-line}
+  </style>
+</head>
+<body>
+  <a href="index.html">← Volver al menú principal</a>
+  <main>
+    <h1>Autorizaciones de Cortes de Ruta</h1>
+    <p>La aprobación guarda el corte y comienza el siguiente período en una sola operación.</p>
+    <label for="requestFilter">Mostrar:</label>
+    <select id="requestFilter"><option value="pendiente">Pendientes</option><option value="aprobada">Aprobadas</option><option value="rechazada">Rechazadas</option><option value="cancelada">Canceladas</option><option value="">Todas</option></select>
+    <button id="refreshList" type="button">Actualizar solicitudes</button><p id="listStatus" role="status"></p>
+    <div class="scroll"><table><thead><tr><th>Fecha</th><th>Período</th><th>Solicitante</th><th>Ventas</th><th>Abonos</th><th>Estado</th><th>Detalle</th></tr></thead><tbody id="requestsBody"></tbody></table></div>
+    <section id="detail" hidden><h2 id="detailTitle"></h2><p id="requestInfo" class="notice"></p>
+      <h3>Resumen solicitado</h3><div class="scroll"><table><thead><tr><th>Concepto</th><th>Cantidad</th><th>Monto</th></tr></thead><tbody id="summaryBody"></tbody></table></div><p id="summaryTotal"></p>
+      <h3>Movimientos incluidos</h3><div class="scroll"><table><thead><tr><th>Fecha</th><th>Tipo</th><th>Referencia</th><th>Método</th><th>Monto</th></tr></thead><tbody id="movementsBody"></tbody></table></div>
+      <fieldset id="decisionForm"><legend>Resolver solicitud</legend><label for="decisionObservation">Observación obligatoria:</label><textarea id="decisionObservation" maxlength="2000"></textarea><button id="approveRequest" type="button" class="approve">Aprobar y realizar corte</button><button id="rejectRequest" type="button" class="reject">Rechazar</button></fieldset>
+      <p id="decisionError" role="status"></p>
+    </section>
+  </main>
+  <script src="./route-cut-authorization-review.js"></script>
+</body>
+</html>

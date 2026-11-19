@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Auditoría del sistema</title>
+  <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-app.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-firestore.js"></script>
+  <script src="./firebase-config.js"></script>
+  <script>
+    let auditAccessGranted=false;
+    try{
+      const currentUser=JSON.parse(sessionStorage.getItem('currentUser')||'null');
+      auditAccessGranted=Boolean(currentUser?.allowedPages?.includes('reporteauditoria'));
+      if(!auditAccessGranted){alert(currentUser?'Sin permiso':'Debe iniciar sesión');window.location.href='index.html'}
+    }catch(_){alert('Debe iniciar sesión');window.location.href='index.html'}
+  </script>
+  <style>
+    *{box-sizing:border-box}body{font-family:Arial,sans-serif;background:#f4f6f8;color:#182230;margin:0;padding:20px}a{color:#0f5fa8;font-weight:bold;text-decoration:none}
+    main{max-width:1250px;margin:20px auto;background:#fff;padding:24px;border-radius:10px;box-shadow:0 5px 18px rgba(15,23,42,.08)}h1{margin:0 0 6px}.subtitle{color:#60758b;margin-top:0}
+    .filters{display:grid;grid-template-columns:repeat(4,minmax(160px,1fr));gap:12px;padding:16px;background:#eef5fb;border:1px solid #c5d8e8;border-radius:8px}.field label{display:block;font-weight:bold;margin-bottom:5px}.field input,.field select{width:100%;padding:9px;border:1px solid #b9c6d4;border-radius:6px;font:inherit}
+    .actions{display:flex;gap:10px;align-items:end}.actions button,button{padding:10px 14px;border:0;border-radius:6px;background:#0f5fa8;color:#fff;font:inherit;font-weight:bold;cursor:pointer}.actions button{width:100%}button:disabled{opacity:.55;cursor:default}
+    .status{color:#536779;margin:14px 0}.table-wrap{overflow:auto}table{width:100%;border-collapse:collapse;min-width:980px}th,td{border:1px solid #d7dde6;padding:9px;text-align:left;vertical-align:top}th{background:#27364a;color:#fff;position:sticky;top:0}tbody tr:hover{background:#f3f8fc}.detail-btn{padding:6px 10px;font-size:13px}.load-more{display:block;margin:16px auto 0}
+    dialog{width:min(850px,calc(100% - 30px));border:0;border-radius:9px;padding:0;box-shadow:0 12px 38px rgba(0,0,0,.3)}dialog::backdrop{background:rgba(0,0,0,.45)}.dialog-head{display:flex;justify-content:space-between;align-items:center;padding:16px 20px;background:#1d3b55;color:#fff}.dialog-head h2{margin:0}.dialog-body{padding:20px}.close-btn{background:#6b7785}.summary-card{background:#eef5fb;border:1px solid #c5d8e8;border-radius:7px;padding:12px;white-space:pre-line}.effects{white-space:pre-wrap;overflow:auto;max-height:48vh;background:#111827;color:#e5edf5;padding:14px;border-radius:7px;font-size:12px}
+    @media(max-width:800px){body{padding:10px}main{padding:16px}.filters{grid-template-columns:1fr 1fr}.actions{grid-column:1/-1}}
+    @media(max-width:520px){.filters{grid-template-columns:1fr}.actions{grid-column:auto}}
+  </style>
+</head>
+<body>
+  <a href="index.html">← Volver al menú principal</a>
+  <main>
+    <h1>🕵️ Auditoría del sistema</h1>
+    <p class="subtitle">Consulta las operaciones realizadas, el usuario responsable y el momento en que ocurrieron.</p>
+    <section class="filters" aria-label="Filtros de auditoría">
+      <div class="field"><label for="dateFrom">Desde</label><input id="dateFrom" type="date"></div>
+      <div class="field"><label for="dateTo">Hasta</label><input id="dateTo" type="date"></div>
+      <div class="field"><label for="userFilter">Usuario</label><select id="userFilter"><option value="">Todos</option></select></div>
+      <div class="field"><label for="moduleFilter">Módulo</label><select id="moduleFilter"><option value="">Todos</option></select></div>
+      <div class="field"><label for="actionFilter">Acción</label><select id="actionFilter"><option value="">Todas</option></select></div>
+      <div class="field" style="grid-column:span 2"><label for="textFilter">Buscar referencia, resumen o documento</label><input id="textFilter" type="search" placeholder="Factura, cliente, IMEI, consecutivo…"></div>
+      <div class="actions"><button id="refreshBtn" type="button">Actualizar</button></div>
+    </section>
+    <p id="status" class="status" role="status">Cargando auditoría…</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Fecha y hora</th><th>Usuario</th><th>Módulo</th><th>Acción</th><th>Referencia</th><th>Resumen</th><th>Detalle</th></tr></thead>
+        <tbody id="auditBody"></tbody>
+      </table>
+    </div>
+    <button id="loadMoreBtn" class="load-more" type="button">Cargar más movimientos</button>
+  </main>
+
+  <dialog id="detailDialog">
+    <div class="dialog-head"><h2>Detalle del movimiento</h2><button id="closeDetailBtn" class="close-btn" type="button">Cerrar</button></div>
+    <div class="dialog-body"><div id="detailSummary" class="summary-card"></div><h3>Efectos registrados</h3><pre id="detailEffects" class="effects"></pre></div>
+  </dialog>
+
+  <script>
+    const db=firebase.firestore();
+    const PAGE_SIZE=100;
+    let rows=[],lastDocument=null,loading=false,finished=false;
+    const el=id=>document.getElementById(id);
+    function asDate(value){if(!value)return null;if(typeof value.toDate==='function')return value.toDate();const parsed=new Date(value);return Number.isNaN(parsed.getTime())?null:parsed}
+    function dateText(value){const date=asDate(value);return date?date.toLocaleString('es-NI'):'Fecha pendiente'}
+    function text(value){return String(value??'')}
+    function option(select,value,label=value){if(!value||[...select.options].some(row=>row.value===value))return;select.add(new Option(label,value))}
+    function rebuildFilters(){for(const row of rows){option(el('userFilter'),row.usuarioUsername,row.usuarioNombre||row.usuarioUsername);option(el('moduleFilter'),row.modulo);option(el('actionFilter'),row.accion,row.accionLabel||row.accion)}}
+    function matches(row){
+      if(el('userFilter').value&&row.usuarioUsername!==el('userFilter').value)return false;
+      if(el('moduleFilter').value&&row.modulo!==el('moduleFilter').value)return false;
+      if(el('actionFilter').value&&row.accion!==el('actionFilter').value)return false;
+      const query=el('textFilter').value.trim().toLocaleLowerCase('es');
+      if(!query)return true;
+      return [row.resumen,row.entidad?.referencia,row.entidad?.path,row.usuarioNombre,row.usuarioUsername,row.modulo,row.accionLabel].some(value=>text(value).toLocaleLowerCase('es').includes(query));
+    }
+    function render(){
+      const body=el('auditBody');body.replaceChildren();const visible=rows.filter(matches);
+      for(const row of visible){const tr=document.createElement('tr');for(const value of[dateText(row.fecha||row.fechaCliente),row.usuarioNombre||row.usuarioUsername||'Sin usuario',row.modulo||'—',row.accionLabel||row.accion||'—',row.entidad?.referencia||row.entidad?.id||'—',row.resumen||'—']){const td=document.createElement('td');td.textContent=value;tr.append(td)}const action=document.createElement('td'),button=document.createElement('button');button.type='button';button.className='detail-btn';button.textContent='Ver';button.onclick=()=>showDetail(row);action.append(button);tr.append(action);body.append(tr)}
+      if(!visible.length){const tr=document.createElement('tr'),td=document.createElement('td');td.colSpan=7;td.textContent=rows.length?'Ningún movimiento coincide con los filtros.':'Todavía no hay movimientos de auditoría.';tr.append(td);body.append(tr)}
+      el('status').textContent=`${visible.length} movimiento(s) visible(s) de ${rows.length} cargado(s).`;
+    }
+    function selectedRange(){const from=el('dateFrom').value?new Date(el('dateFrom').value+'T00:00:00-06:00'):null,to=el('dateTo').value?new Date(el('dateTo').value+'T23:59:59.999-06:00'):null;return{from,to}}
+    async function load(reset=false){
+      if(loading)return;loading=true;el('refreshBtn').disabled=true;el('loadMoreBtn').disabled=true;el('status').textContent='Consultando movimientos…';
+      try{
+        if(reset){rows=[];lastDocument=null;finished=false}
+        const range=selectedRange();let query=db.collection('auditoriaSistema');
+        if(range.from)query=query.where('fecha','>=',range.from);if(range.to)query=query.where('fecha','<=',range.to);
+        query=query.orderBy('fecha','desc');if(lastDocument)query=query.startAfter(lastDocument);query=query.limit(PAGE_SIZE);
+        const snapshot=await query.get({source:'server'});lastDocument=snapshot.docs[snapshot.docs.length-1]||lastDocument;finished=snapshot.size<PAGE_SIZE;
+        rows.push(...snapshot.docs.map(doc=>({id:doc.id,...doc.data()})));rebuildFilters();render();
+      }catch(error){console.error(error);el('status').textContent='No se pudo consultar la auditoría: '+error.message}
+      finally{loading=false;el('refreshBtn').disabled=false;el('loadMoreBtn').disabled=finished;el('loadMoreBtn').hidden=finished}
+    }
+    function showDetail(row){el('detailSummary').textContent=[`Fecha: ${dateText(row.fecha||row.fechaCliente)}`,`Usuario: ${row.usuarioNombre||row.usuarioUsername||'Sin usuario'} (${row.usuarioUsername||'—'})`,`Módulo: ${row.modulo||'—'}`,`Acción: ${row.accionLabel||row.accion||'—'}`,`Referencia: ${row.entidad?.referencia||row.entidad?.id||'—'}`,`Documento: ${row.entidad?.path||'—'}`,`Página: ${row.pagina||'—'}`,`Operación: ${row.operationId||row.id}`].join('\n');el('detailEffects').textContent=JSON.stringify(row.efectos||[],null,2);el('detailDialog').showModal()}
+    el('refreshBtn').onclick=()=>load(true);el('loadMoreBtn').onclick=()=>load(false);el('closeDetailBtn').onclick=()=>el('detailDialog').close();el('detailDialog').onclick=event=>{if(event.target===el('detailDialog'))el('detailDialog').close()};
+    for(const id of['userFilter','moduleFilter','actionFilter'])el(id).onchange=render;el('textFilter').oninput=render;
+    if(auditAccessGranted)window.addEventListener('load',()=>load(true));
+  </script>
+</body>
+</html>

@@ -9,12 +9,15 @@
   <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-firestore.js"></script>
   <!-- Firebase Config (ajusta la URL si tu config está en otro lado) -->
   <script src="https://facturacionweb.github.io/facturacionweb/firebase-config.js"></script>
+  <script src="./audit-service.js"></script>
   <script src="./credit-policy.js"></script>
   <script src="./exchange-rate-policy.js"></script>
   <script src="./exchange-rate-display.js"></script>
   <script src="./credit-service.js"></script>
   <script src="./invoice-void-policy.js"></script>
   <script src="./invoice-void-service.js"></script>
+  <script src="./invoice-item-removal-policy.js"></script>
+  <script src="./invoice-item-removal-service.js"></script>
   <script src="./discount-policy.js"></script>
   <script src="./discount-service.js"></script>
   <script src="./invoice-draft-store.js"></script>
@@ -23,7 +26,8 @@
   <!-- Select2 CSS y JS -->
   <link href="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/css/select2.min.css" rel="stylesheet" />
   <script src="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.4/dist/jspdf.plugin.autotable.min.js"></script>
   <style>
     /* Estilos básicos */
     body {
@@ -463,6 +467,11 @@
       <h3>Mis solicitudes de anulación</h3>
       <button id="refreshVoidRequestsBtn" type="button">Actualizar solicitudes de anulación</button>
       <div id="myVoidRequests" aria-live="polite">Cargando solicitudes…</div>
+    </section>
+    <section aria-label="Mis solicitudes de retiro de items" style="margin-top:24px">
+      <h3>Mis solicitudes de retiro de items</h3>
+      <button id="refreshItemRemovalRequestsBtn" type="button">Actualizar solicitudes de retiro</button>
+      <div id="myItemRemovalRequests" aria-live="polite">Cargando solicitudes…</div>
     </section>
   </div>
 
@@ -1024,7 +1033,7 @@
           <td>${Number(item.discount || 0)}%</td>
           <td>${Number(item.total || 0).toFixed(2)}</td>
           <td>
-            <button type="button" class="danger-btn remove-invoice-item-btn" data-invoice-id="${escapeHtml(invoiceId)}" data-index="${index}" data-imei="${escapeHtml(item.imei || '')}">Quitar</button>
+            <button type="button" class="danger-btn request-invoice-item-removal-btn" data-invoice-id="${escapeHtml(invoiceId)}" data-index="${index}" data-imei="${escapeHtml(item.imei || '')}">Solicitar retiro</button>
           </td>
         </tr>
       `).join('');
@@ -1032,7 +1041,7 @@
       return `
         <div class="invoice-edit-panel">
           <h3>Editar items de factura</h3>
-          <p class="muted">Al quitar un IMEI, el producto vuelve al inventario y el monto se descuenta del total y del saldo de la factura.</p>
+          <p class="muted">El retiro de un IMEI requiere autorización. La factura y el inventario no cambiarán hasta que la solicitud sea aprobada.</p>
           <table class="items-table">
             <tr>
               <th>Articulo</th>
@@ -1049,86 +1058,11 @@
     }
 
     function bindInvoiceEditButtons() {
-      document.querySelectorAll('.remove-invoice-item-btn').forEach((button) => {
-        button.addEventListener('click', function() {
-          removeItemFromInvoice(this.dataset.invoiceId, Number(this.dataset.index), this.dataset.imei);
-        });
-      });
       document.querySelectorAll('.share-invoice-whatsapp-btn').forEach((button) => {
-        button.addEventListener('click', function() {
-          shareInvoiceByWhatsapp(this.dataset.invoiceId, this.dataset.consecutivo);
+        button.addEventListener('click', async function() {
+          await shareInvoiceByWhatsapp(this.dataset.invoiceId, this.dataset.consecutivo, this);
         });
       });
-    }
-
-    async function removeItemFromInvoice(invoiceId, itemIndex, expectedImei) {
-      if (!confirm(`¿Desea quitar el IMEI ${expectedImei} de esta factura y devolverlo al inventario?`)) return;
-
-      const invoiceRef = db.collection("facturas").doc(invoiceId);
-
-      try {
-        await db.runTransaction(async (transaction) => {
-          const invoiceSnap = await transaction.get(invoiceRef);
-          if (!invoiceSnap.exists) throw new Error("La factura no existe.");
-
-          const invoice = invoiceSnap.data();
-          if (invoice.anulada) throw new Error("No se puede editar una factura anulada.");
-
-          const items = invoice.items || [];
-          const item = items[itemIndex];
-          if (!item) throw new Error("El item seleccionado ya no existe en la factura.");
-          if (String(item.imei || '') !== String(expectedImei || '')) {
-            throw new Error("La factura cambió. Abra el detalle nuevamente e intente otra vez.");
-          }
-          if (!item.imei || !item.articleId) {
-            throw new Error("El item no tiene IMEI o articulo asociado para devolverlo al inventario.");
-          }
-
-          const inventoryDocId = item.imeiDocId || item.imei;
-          const inventoryRef = db.collection("Articulos_X_IMEI").doc(inventoryDocId);
-          const inventorySnap = await transaction.get(inventoryRef);
-          if (inventorySnap.exists) {
-            const currentInventory = inventorySnap.data();
-            if (String(currentInventory.imei || '') !== String(item.imei || '')) {
-              throw new Error(`El documento de inventario ${inventoryDocId} ya pertenece a otro IMEI.`);
-            }
-          }
-
-          const newItems = items.filter((_, index) => index !== itemIndex);
-          const newItemsTotal = newItems.reduce((sum, row) => sum + Number(row.total || 0), 0);
-          const shipping = Number(invoice.shipping || 0);
-          const newTotal = normalizeMoney(newItemsTotal + shipping);
-          const removedTotal = Number(item.total || 0);
-          const currentSaldo = invoice.saldo !== undefined ? Number(invoice.saldo || 0) : Number(invoice.total || 0);
-          const newSaldo = normalizeMoney(Math.max(currentSaldo - removedTotal, 0));
-          const restoredImei = {
-            ...(item.imeiDocData || {}),
-            imei: item.imei,
-            articleId: item.articleId,
-            proveedorId: item.proveedorId || item.imeiDocData?.proveedorId || null
-          };
-
-          if (!inventorySnap.exists) {
-            transaction.set(inventoryRef, restoredImei);
-          }
-          transaction.update(invoiceRef, {
-            items: newItems,
-            total: newTotal,
-            saldo: newSaldo,
-            ...(Number(invoice.tipoCambio) > 0
-              ? { totalCordobas: ExchangeRatePolicy.cordobas(newTotal, invoice.tipoCambio) }
-              : {}),
-            updatedAt: new Date()
-          });
-        });
-
-        alert("Item removido de la factura y devuelto al inventario.");
-        await viewInvoiceDetail(invoiceId);
-        refreshFilteredInvoices();
-      } catch (error) {
-        console.error("Error removiendo item de factura:", error);
-        alert("No se pudo remover el item: " + error.message);
-      }
     }
 
     // Filtros de facturas
@@ -1240,6 +1174,7 @@
                 </div>
             */
             const nombreUsuario = invoice.usuario || "Administrador";
+            window.__currentInvoiceShareData = { invoiceId, invoice, client, exchange, fecha };
             const invoiceHTML = `
             
              ${renderInvoiceHeader(invoiceId, invoice.consecutivo, invoice.route,nombreUsuario)}
@@ -1385,55 +1320,242 @@
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
-      URL.revokeObjectURL(url);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
 
-    async function shareInvoiceByWhatsapp(invoiceId, consecutivo) {
-      const invoiceNode = document.getElementById('modalInvoiceContent');
-      if (!invoiceNode) {
-        alert("No se encontró la factura para compartir.");
-        return;
+    function invoicePdfUserName(usuario) {
+      if (!usuario) return 'Administrador';
+      if (typeof usuario === 'string') return usuario;
+      return usuario.fullName || usuario.username || 'Administrador';
+    }
+
+    function invoicePdfDate(value) {
+      const date = value && typeof value.toDate === 'function' ? value.toDate() : new Date(value);
+      return Number.isNaN(date.getTime()) ? 'N/A' : date.toLocaleString('es-NI');
+    }
+
+    function safePdfFilePart(value) {
+      return String(value || 'sin-numero').replace(/[\\/:*?"<>|]+/g, '-').trim() || 'sin-numero';
+    }
+
+    let invoicePdfLogoPromise = null;
+
+    function blobToDataUrl(blob) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(new Error('No se pudo leer el logo.'));
+        reader.readAsDataURL(blob);
+      });
+    }
+
+    function loadInvoicePdfLogo() {
+      if (invoicePdfLogoPromise) return invoicePdfLogoPromise;
+      invoicePdfLogoPromise = (async () => {
+        const sources = [
+          'https://facturacionweb.github.io/facturacionweb/galaxia.jpg',
+          './galaxia.jpg'
+        ];
+        for (const source of sources) {
+          try {
+            const response = await fetch(source, { mode: 'cors', cache: 'force-cache' });
+            if (!response.ok) continue;
+            return await blobToDataUrl(await response.blob());
+          } catch (error) {
+            console.warn(`No se pudo cargar el logo desde ${source}:`, error);
+          }
+        }
+        return null;
+      })();
+      return invoicePdfLogoPromise;
+    }
+
+    function drawInvoicePdfHeader(pdf, invoiceId, consecutivo, logoData) {
+      const pageWidth = pdf.internal.pageSize.getWidth();
+      pdf.setFillColor(29, 59, 85);
+      pdf.rect(0, 0, pageWidth, 25, 'F');
+      const titleX = logoData ? 37 : 14;
+      if (logoData) {
+        pdf.setFillColor(255, 255, 255);
+        pdf.roundedRect(14, 3.5, 18, 18, 1.5, 1.5, 'F');
+        pdf.addImage(logoData, 'JPEG', 14.7, 4.2, 16.6, 16.6, 'invoice-logo', 'FAST');
       }
-      if (typeof html2canvas === 'undefined') {
-        alert("No se pudo cargar el generador de imagen. Intente de nuevo con conexión a internet.");
-        return;
+      pdf.setTextColor(255, 255, 255);
+      pdf.setFont('helvetica', 'bold');
+      pdf.setFontSize(15);
+      pdf.text('ORDEN DE DESPACHO', titleX, 11);
+      pdf.setFont('helvetica', 'normal');
+      pdf.setFontSize(9);
+      pdf.text(`Referencia: ${invoiceId}`, titleX, 18);
+      pdf.text(`Consecutivo: ${consecutivo || 'N/A'}`, pageWidth - 14, 18, { align: 'right' });
+      pdf.setTextColor(38, 59, 80);
+    }
+
+    function generateInvoicePdf(invoiceId, shareData) {
+      if (!window.jspdf?.jsPDF) {
+        throw new Error('No se pudo cargar el generador de PDF. Intente nuevamente con conexión a internet.');
       }
 
-      const filename = `orden-de-despacho-${consecutivo || invoiceId}.png`;
-      const text = `Orden de despacho ${consecutivo || invoiceId}`;
+      const { jsPDF } = window.jspdf;
+      const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+      if (typeof pdf.autoTable !== 'function') {
+        throw new Error('No se pudo cargar el generador de tablas del PDF.');
+      }
+
+      const invoice = shareData.invoice || {};
+      const client = shareData.client || {};
+      const exchange = shareData.exchange;
+      const logoData = shareData.logoData || null;
+      const consecutivo = invoice.consecutivo || '';
+      const items = agruparItemsFactura(invoice.items || []);
+      const drawHeader = () => drawInvoicePdfHeader(pdf, invoiceId, consecutivo, logoData);
+      drawHeader();
+
+      pdf.autoTable({
+        startY: 31,
+        margin: { left: 14, right: 14 },
+        theme: 'grid',
+        body: [
+          ['Fecha y hora', invoicePdfDate(invoice.fecha), 'Cliente', client.nombreCliente || 'N/A'],
+          ['Tienda', client.nombreTienda || 'N/A', 'Teléfono', client.telefono || 'N/A'],
+          ['Dirección', client.direccion || 'N/A', 'Forma de pago', invoice.paymentMethod || 'N/A'],
+          ['Atendido por', invoicePdfUserName(invoice.usuario), 'Ruta', invoice.route || 'SIN RUTA']
+        ],
+        styles: { font: 'helvetica', fontSize: 8.5, cellPadding: 2.2, textColor: [38, 59, 80], valign: 'middle' },
+        columnStyles: {
+          0: { fontStyle: 'bold', fillColor: [240, 243, 246], cellWidth: 25 },
+          1: { cellWidth: 62 },
+          2: { fontStyle: 'bold', fillColor: [240, 243, 246], cellWidth: 27 },
+          3: { cellWidth: 62 }
+        }
+      });
+
+      pdf.autoTable({
+        startY: pdf.lastAutoTable.finalY + 6,
+        margin: { top: 32, left: 14, right: 14, bottom: 20 },
+        head: [['Cantidad', 'Descripción / IMEI', 'Precio venta', 'Descuento', 'Total']],
+        body: items.map((item) => [
+          String(item.quantity),
+          `${item.brand || ''} ${item.model || ''}${item.imeis.length ? `\nIMEI: ${item.imeis.join(', ')}` : ''}`.trim(),
+          `$${Number(item.price || 0).toFixed(2)}`,
+          `${Number(item.discount || 0)}%`,
+          `$${Number(item.total || 0).toFixed(2)}`
+        ]),
+        theme: 'grid',
+        showHead: 'everyPage',
+        rowPageBreak: 'avoid',
+        styles: { font: 'helvetica', fontSize: 8.3, cellPadding: 2.3, textColor: [38, 59, 80], overflow: 'linebreak', valign: 'top' },
+        headStyles: { fillColor: [29, 59, 85], textColor: [255, 255, 255], fontStyle: 'bold' },
+        columnStyles: {
+          0: { halign: 'center', cellWidth: 18 },
+          1: { cellWidth: 82 },
+          2: { halign: 'right', cellWidth: 28 },
+          3: { halign: 'center', cellWidth: 24 },
+          4: { halign: 'right', cellWidth: 30 }
+        },
+        didDrawPage: drawHeader
+      });
+
+      const summaryRows = [
+        ['Envío', `$${Number(invoice.shipping || 0).toFixed(2)}`],
+        ['Total de IMEI', String((invoice.items || []).length)],
+        ['Total a pagar', `$${Number(invoice.total || 0).toFixed(2)}`]
+      ];
+      if (exchange) {
+        summaryRows.push(
+          ['Tasa de cambio', `C$${Number(exchange.tasa || 0).toFixed(6)} por US$1`],
+          ['Equivalente en córdobas', `C$${Number(exchange.totalCordobas || 0).toFixed(2)}`]
+        );
+      } else {
+        summaryRows.push(['Equivalente en córdobas', 'Sin tasa disponible']);
+      }
+
+      pdf.autoTable({
+        startY: pdf.lastAutoTable.finalY + 5,
+        margin: { top: 32, left: 108, right: 14, bottom: 28 },
+        body: summaryRows,
+        theme: 'grid',
+        styles: { font: 'helvetica', fontSize: 8.8, cellPadding: 2.4, textColor: [38, 59, 80] },
+        columnStyles: {
+          0: { fontStyle: 'bold', fillColor: [240, 243, 246], cellWidth: 52 },
+          1: { halign: 'right', fontStyle: 'bold', cellWidth: 36 }
+        },
+        didDrawPage: drawHeader
+      });
+
+      let signatureY = pdf.lastAutoTable.finalY + 22;
+      if (signatureY > 275) {
+        pdf.addPage();
+        drawHeader();
+        signatureY = 60;
+      }
+      pdf.setDrawColor(38, 59, 80);
+      pdf.line(65, signatureY, 145, signatureY);
+      pdf.setFont('helvetica', 'normal');
+      pdf.setFontSize(9);
+      pdf.text('Firma del cliente', 105, signatureY + 5, { align: 'center' });
+
+      const pageCount = pdf.getNumberOfPages();
+      for (let page = 1; page <= pageCount; page += 1) {
+        pdf.setPage(page);
+        pdf.setDrawColor(184, 203, 220);
+        pdf.line(14, 286, 196, 286);
+        pdf.setTextColor(96, 117, 139);
+        pdf.setFontSize(7.5);
+        pdf.text(`Orden de despacho ${consecutivo || invoiceId}`, 14, 291);
+        pdf.text(`Página ${page} de ${pageCount}`, 196, 291, { align: 'right' });
+      }
+
+      return pdf.output('blob');
+    }
+
+    async function loadInvoiceShareData(invoiceId) {
+      const current = window.__currentInvoiceShareData;
+      if (current && current.invoiceId === invoiceId) return current;
+
+      const invoiceDoc = await db.collection('facturas').doc(invoiceId).get();
+      if (!invoiceDoc.exists) throw new Error('No se encontró la orden de despacho.');
+      const invoice = invoiceDoc.data();
+      const [clientDoc, exchange] = await Promise.all([
+        db.collection('clientes').doc(invoice.clientId).get(),
+        exchangeRateDisplay.resolveInvoice(invoice)
+      ]);
+      return { invoiceId, invoice, client: clientDoc.data() || {}, exchange };
+    }
+
+    async function shareInvoiceByWhatsapp(invoiceId, consecutivo, button) {
+      const originalText = button?.textContent || 'Compartir por WhatsApp';
+      if (button) {
+        button.disabled = true;
+        button.textContent = 'Generando PDF…';
+      }
 
       try {
-        invoiceNode.classList.add('sharing-invoice');
-        const canvas = await html2canvas(invoiceNode, {
-          backgroundColor: '#ffffff',
-          scale: 2,
-          useCORS: true
-        });
-        invoiceNode.classList.remove('sharing-invoice');
+        const shareData = await loadInvoiceShareData(invoiceId);
+        shareData.logoData = await loadInvoicePdfLogo();
+        const reference = shareData.invoice.consecutivo || consecutivo || invoiceId;
+        const filename = `orden-de-despacho-${safePdfFilePart(reference)}.pdf`;
+        const text = `Orden de despacho ${reference}`;
+        const blob = generateInvoicePdf(invoiceId, shareData);
+        const file = new File([blob], filename, { type: 'application/pdf' });
 
-        canvas.toBlob(async (blob) => {
-          if (!blob) {
-            alert("No se pudo generar la imagen de la factura.");
-            return;
-          }
+        if (navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
+          await navigator.share({ title: text, text, files: [file] });
+          return;
+        }
 
-          const file = new File([blob], filename, { type: 'image/png' });
-          if (navigator.canShare && navigator.canShare({ files: [file] }) && navigator.share) {
-            await navigator.share({
-              title: text,
-              text,
-              files: [file]
-            });
-            return;
-          }
-
-          downloadBlob(blob, filename);
-          window.open(`https://wa.me/?text=${encodeURIComponent(text + ' - Se descargó la imagen para adjuntarla.')}`, '_blank');
-        }, 'image/png');
+        downloadBlob(blob, filename);
+        window.open(`https://wa.me/?text=${encodeURIComponent(text + ' - El PDF se descargó para adjuntarlo.')}`, '_blank');
       } catch (error) {
-        invoiceNode.classList.remove('sharing-invoice');
-        console.error("Error compartiendo factura por WhatsApp:", error);
-        alert("No se pudo generar la imagen para WhatsApp: " + error.message);
+        if (error?.name !== 'AbortError') {
+          console.error('Error compartiendo la orden de despacho por WhatsApp:', error);
+          alert('No se pudo generar o compartir el PDF: ' + error.message);
+        }
+      } finally {
+        if (button) {
+          button.disabled = false;
+          button.textContent = originalText;
+        }
       }
     }
 
@@ -1700,6 +1822,7 @@
 
   <script src="./billing-credit.js"></script>
   <script src="./billing-void.js"></script>
+  <script src="./billing-item-removal.js"></script>
   <script src="./billing-discount.js"></script>
   <script src="./billing-draft.js"></script>
   <script type="module">
@@ -1726,6 +1849,19 @@
       <div style="display:flex;gap:10px;justify-content:flex-end">
         <button id="closeVoidDialog" type="button">Volver</button>
         <button id="submitVoidRequest" type="submit">Enviar solicitud</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="itemRemovalDialog" style="max-width:560px;width:calc(100% - 40px);border:0;border-radius:8px;padding:24px;box-shadow:0 8px 30px rgba(0,0,0,.3)">
+    <form method="dialog" id="itemRemovalRequestForm">
+      <h2>Solicitar retiro de item</h2>
+      <p id="itemRemovalInfo"></p>
+      <label for="itemRemovalReason">Motivo del retiro:</label>
+      <textarea id="itemRemovalReason" maxlength="2000" required style="width:100%;box-sizing:border-box;min-height:100px"></textarea>
+      <p id="itemRemovalError" role="status" style="color:#a00"></p>
+      <div style="display:flex;gap:10px;justify-content:flex-end">
+        <button id="closeItemRemovalDialog" type="button">Volver</button>
+        <button id="submitItemRemovalRequest" type="submit">Enviar solicitud</button>
       </div>
     </form>
   </dialog>

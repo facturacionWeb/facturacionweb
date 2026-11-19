@@ -60,12 +60,30 @@ La identidad se conserva según la decisión de alcance: los permisos se control
 - La colección `solicitudesDescuentoFactura` conserva la venta, precios de lista y solicitados, ahorro, solicitante, autorizador, observaciones y fechas.
 - Una cuenta con acceso a **Administrar Usuarios** debe marcar **Autorizar descuentos de facturas** en las cuentas responsables. El menú actualiza los permisos al volver al inicio.
 
+## Cortes de ruta bajo demanda
+
+- **Cuadrar Ruta** acumula las ventas de contado y los abonos en efectivo o transferencia del usuario conectado desde su último corte, sin reiniciarse al cambiar de día.
+- Al **aprobar y realizar el corte** se guardan de forma transaccional el período, los totales y los movimientos incluidos. Dos intentos sobre el mismo período no pueden avanzar dos veces el último corte.
+- El vendedor no ejecuta el corte directamente: envía una solicitud con motivo. Una persona distinta con el permiso `autorizacionescortesruta` debe aprobarla desde `autorizacionescortesruta.html`; la aprobación guarda el corte y avanza el período en la misma transacción.
+- El solicitante puede cancelar mientras esté pendiente. La decisión exige observación, no permite autoaprobación y vuelve a validar que el período y cada movimiento continúen iguales.
+- Las colecciones `cortesRuta` y `estadoCortesRuta` conservan respectivamente el historial inmutable y el último límite de cada usuario. El intervalo incluye el instante inicial y excluye el final; una operación exactamente en el límite pertenece al corte siguiente.
+- El permiso `reportecortesruta` habilita `reportecortesruta.html`, donde se puede filtrar por vendedor y fecha, revisar el detalle e imprimir cada corte.
+- El primer corte de un usuario comienza en `configuracion/cortesRuta.activoDesde`; nunca toma todo el historial. Para esta activación se definió el **17/11/2026 a las 12:00 a. m. de Nicaragua**. Se omiten facturas anuladas, ventas a crédito y abonos mediante nota de crédito.
+
+## Transferencias de IMEI entre rutas
+
+- `cargamasivaimei.html` genera una hoja virtual antes de cambiar la ruta de los IMEI. La misma página permite crear y recibir transferencias.
+- El usuario selecciona únicamente la ruta destino; la ubicación anterior de cada IMEI se detecta y conserva internamente como historial. El IMEI mantiene esa ubicación hasta que el receptor lo acepta, momento en que la hoja y `Articulos_X_IMEI_X_Ruta` se actualizan en una sola transacción.
+- La colección `transferenciasRuta` conserva el encabezado, detalle, progreso, usuarios, fechas y observaciones. `transferenciasRutaPendientes` impide incluir un mismo IMEI en dos transferencias activas.
+- El emisor puede cancelar solamente antes de iniciar la recepción. Los usuarios de una ruta ven las transferencias destinadas a ella y las que ellos mismos crearon; una cuenta con ruta `TODOS` puede consultarlas todas.
+- El permiso `cargamasivaimei` permite abrir la página y recibir transferencias. El permiso adicional `generartransferenciasimei` muestra la pestaña de generación y es validado nuevamente en Firebase antes de crear una hoja. No se modifica la lógica de facturación, artículos, reportes o autorizaciones.
+
 ## Pruebas locales sin datos reales
 
 Con Node.js 22 o superior:
 
 ```sh
-node --test tests/credit.test.cjs tests/invoice-void.test.cjs tests/discount.test.cjs tests/syntax.test.cjs
+node --test tests/*.test.cjs
 ```
 
 Prueba opcional del recorrido completo en navegador, con Playwright disponible en la resolución de módulos y su Chromium instalado:

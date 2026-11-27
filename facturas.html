@@ -357,14 +357,14 @@
     </table>
     <section id="articleDiscountSection" style="margin-top:18px">
       <h3>Precios por artículo</h3>
-      <p>El precio indicado se aplicará a todos los IMEI asociados al mismo artículo.</p>
+      <p>El precio indicado se aplica a todos los IMEI del artículo en esta factura. Cualquier aumento o descuento respecto al precio de lista requiere aprobación.</p>
       <table id="articleDiscountTable">
-        <thead><tr><th>Artículo</th><th>Cantidad de IMEI</th><th>Precio de lista por IMEI</th><th>Precio solicitado por IMEI</th><th>Ahorro total</th></tr></thead>
+        <thead><tr><th>Artículo</th><th>Cantidad de IMEI</th><th>Precio de lista por IMEI</th><th>Precio de venta por IMEI</th><th>Variación total</th></tr></thead>
         <tbody></tbody>
       </table>
-      <label for="discountReason">Motivo del descuento:</label>
+      <label for="discountReason">Motivo del cambio de precio:</label>
       <textarea id="discountReason" maxlength="2000" style="width:100%;box-sizing:border-box;min-height:70px"></textarea>
-      <button id="requestDiscountBtn" type="button">Solicitar aprobación de descuento</button>
+      <button id="requestDiscountBtn" type="button">Solicitar aprobación de precio</button>
       <p id="discountStatus" role="status" aria-live="polite"></p>
     </section>
     <label for="shippingAmount">Monto de Envío:</label>
@@ -390,9 +390,9 @@
       <button id="refreshRequestsBtn" type="button">Actualizar solicitudes</button>
       <div id="myCreditRequests" aria-live="polite">Cargando solicitudes…</div>
     </section>
-    <section aria-label="Mis solicitudes de descuento">
-      <h3>Mis solicitudes de descuento</h3>
-      <button id="refreshDiscountRequestsBtn" type="button">Actualizar solicitudes de descuento</button>
+    <section aria-label="Mis solicitudes de cambio de precio">
+      <h3>Mis solicitudes de cambio de precio</h3>
+      <button id="refreshDiscountRequestsBtn" type="button">Actualizar solicitudes de precio</button>
       <div id="myDiscountRequests" aria-live="polite">Cargando solicitudes…</div>
     </section>
     <!-- Sección para mostrar la factura creada (en la página principal) -->
@@ -770,8 +770,22 @@
         return;
       }
       const tbody = document.querySelector('#invoiceItemsTable tbody');
+      const pricesByArticle = new Map();
+      for (const row of tbody.rows) {
+        const item = JSON.parse(row.cells[0].querySelector('select').value);
+        pricesByArticle.set(item.articleId, {
+          price: Number(row.cells[2].querySelector('input').value),
+          listPrice: Number(item.precioLista ?? item.precioVenta)
+        });
+      }
       invoicePreviewItems.forEach(item => {
         const row = document.createElement('tr');
+        const savedPrice = pricesByArticle.get(item.articleId);
+        const effectivePrice = savedPrice?.price ?? Number(item.precioVenta || 0) * (1 - Number(item.discount || 0) / 100);
+        item.precioLista = savedPrice?.listPrice ?? Number(item.precioLista ?? item.precioVenta ?? effectivePrice);
+        item.precioVenta = effectivePrice;
+        item.discount = 0;
+        pricesByArticle.set(item.articleId, { price: effectivePrice, listPrice: item.precioLista });
 
         // Columna Artículo: Creamos un select oculto con un solo option
         const articleCell = document.createElement('td');
@@ -797,10 +811,6 @@
         const priceCell = document.createElement('td');
         const priceInput = document.createElement('input');
         priceInput.type = 'number';
-        const effectivePrice = Number(item.precioVenta || 0) * (1 - Number(item.discount || 0) / 100);
-        item.precioLista = Number(item.precioLista ?? item.precioVenta ?? effectivePrice);
-        item.precioVenta = effectivePrice;
-        item.discount = 0;
         priceInput.value = effectivePrice.toFixed(2);
         priceInput.disabled = true;
         priceCell.appendChild(priceInput);

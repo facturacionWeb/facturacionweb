@@ -27,16 +27,24 @@
     const sale=normalizeSale(input),groups=new Map();
     for(const item of sale.items){
       if(!item.articleId||!item.imei||!item.imeiDocId)throw new Error('Hay productos sin referencia de inventario.');
-      if(item.price<=0||item.listPrice<=0||item.price>item.listPrice)throw new Error('El precio solicitado debe ser mayor que cero y no superar el precio de lista.');
+      if(item.price<=0||item.listPrice<0)throw new Error('Revise el precio de venta y el precio de lista.');
       const current=groups.get(item.articleId);
       if(current&&(current.listPrice!==item.listPrice||current.requestedPrice!==item.price))throw new Error('Todos los IMEI del mismo artículo deben tener el mismo precio.');
       if(!current)groups.set(item.articleId,{articleId:item.articleId,brand:item.brand,model:item.model,
         quantity:0,listPrice:item.listPrice,requestedPrice:item.price,savingsPerItem:money(item.listPrice-item.price)});
       groups.get(item.articleId).quantity++;
     }
-    const rows=[...groups.values()].filter(row=>row.requestedPrice<row.listPrice);
-    if(!rows.length)throw new Error('No hay precios con descuento para solicitar.');
+    const rows=[...groups.values()].filter(row=>row.requestedPrice!==row.listPrice);
+    if(!rows.length)throw new Error('No hay cambios de precio para solicitar.');
     return rows.map(row=>({...row,totalSavings:money(row.savingsPerItem*row.quantity)}));
+  }
+  function requiresNewApproval(request){
+    return !(request.version>=2) && (request.venta?.items||[]).some(item=>item.price>item.listPrice);
+  }
+  function describeChanges(rows=[]){
+    const increases=rows.filter(row=>row.requestedPrice>row.listPrice).length;
+    const discounts=rows.filter(row=>row.requestedPrice<row.listPrice).length;
+    return [increases&&`${increases} aumento(s)`,discounts&&`${discounts} descuento(s)`].filter(Boolean).join(' · ');
   }
   function status(request,now=new Date()){
     if(request.estado==='aprobada'){
@@ -44,5 +52,5 @@
     }
     return request.estado;
   }
-  return{PERMISSION,money,asDate,normalizeSale,signature,changes,status};
+  return{PERMISSION,money,asDate,normalizeSale,signature,changes,status,requiresNewApproval,describeChanges};
 });

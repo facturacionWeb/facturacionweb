@@ -37,6 +37,7 @@ function readInvoiceDraft() {
       imeiDocId: data.imeiDocId, imeiDocData: data.imeiDocData || {},
       quantity: Number(row.children[1].querySelector('input').value),
       price: Number(row.children[2].querySelector('input').value),
+      precioLista: data.precioLista ?? data.listPrice ?? data.precioVenta ?? data.price,
       discount: Number(row.children[3].querySelector('input').value),
       costo_compra: data.costo_compra || 0, proveedorId: data.proveedorId || data.imeiDocData?.proveedorId || null
     };
@@ -237,12 +238,13 @@ async function restoreCreditRequest(id) {
   }
 }
 
-async function createInvoice() {
+async function createInvoice(validatePrices) {
   if (billingBusy) return;
   setBillingBusy(true);
   let saved = false;
   try {
     await cancellation;
+    validatePrices?.();
     const draft = readInvoiceDraft();
     const signature = CreditPolicy.signature(draft);
     if (!invoiceOperation || invoiceOperation.signature !== signature) {
@@ -269,6 +271,7 @@ async function createInvoice() {
     setBillingBusy(false);
     await refreshCreditDebt();
   }
+  return saved;
 }
 
 window.addEventListener('load', async () => {

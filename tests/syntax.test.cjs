@@ -222,7 +222,7 @@ test('index.html: alterna entre lista y cuadrícula, conserva la preferencia y m
   assert.match(html,/classList\.toggle\('menu-grid', Boolean\(useGrid\)\)/);
   assert.match(html,/localStorage\.setItem\('mainMenuView', useGrid \? 'grid' : 'list'\)/);
   assert.match(html,/#adminPanel\.menu-grid \.menu-options\{grid-template-columns:1fr\}/);
-  for(const icon of ['🛡️ Autorizaciones de crédito','🚫 Autorizaciones de anulación','🏷️ Autorizaciones de descuentos','✅ Autorizaciones de cortes de ruta']) assert.match(html,new RegExp(icon));
+  for(const icon of ['🛡️ Autorizaciones de crédito','🚫 Autorizaciones de anulación','🏷️ Autorizaciones de precios','✅ Autorizaciones de cortes de ruta']) assert.match(html,new RegExp(icon));
 });
 test('cargamasivaimei.html: genera y recibe hojas de transferencia sin asignación inmediata',()=>{
   const html=fs.readFileSync(path.join(root,'cargamasivaimei.html'),'utf8');

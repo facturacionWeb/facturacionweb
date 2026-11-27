@@ -12,7 +12,37 @@ function setup(){let now=NOW;const db=memoryFirestore({'users/ana':{allowedPages
 
 test('descuento se agrupa por artículo y aplica a todos sus IMEI',()=>{const c=setup(),changes=P.changes(c.sale);assert.equal(changes.length,1);assert.equal(changes[0].quantity,2);assert.equal(changes[0].requestedPrice,450);assert.equal(changes[0].totalSavings,100);assert.throws(()=>P.changes({...c.sale,items:[c.sale.items[0],{...c.sale.items[1],price:440}]}),/mismo precio/);});
 
-test('precio solicitado debe ser menor o igual al precio de lista',()=>{const c=setup();assert.throws(()=>P.changes({...c.sale,items:c.sale.items.map(item=>({...item,price:501}))}),/no superar/);assert.throws(()=>P.changes({...c.sale,items:c.sale.items.map(item=>({...item,price:500}))}),/No hay precios/);});
+test('una solicitud reúne aumentos y descuentos de la misma venta',async()=>{
+  const {sale,seller,db}=setup();
+  const increased={...sale.items[1],articleId:'other',price:550};
+  const unchanged=sale.items.map(item=>({...item,price:500}));
+  assert.throws(()=>P.changes({...sale,items:unchanged}),/No hay cambios de precio/);
+  const mixed={...sale,items:[sale.items[0],increased]};
+  const id=await seller.request(mixed,'Promoción','Juan');
+  const request=db.dump()['solicitudesDescuentoFactura/'+id];
+  assert.deepEqual(request.cambios.map(row=>[row.articleId,row.totalSavings]),[['phone',50],['other',-50]]);
+  assert.equal(request.venta.items[1].price,550);
+  assert.notEqual(request.ventaFirma,P.signature({...mixed,items:[sale.items[0],{...increased,price:560}]}));
+});
+
+test('autoriza un aumento puntual y conserva la compatibilidad con descuentos anteriores',async()=>{
+  const {sale,seller,reviewer,db}=setup();
+  const increased={...sale,items:sale.items.map(item=>({...item,price:550}))};
+  const signature=P.signature(increased);
+  const id=await seller.request(increased,'Precio acordado','Juan');
+  const ref=db.doc('solicitudesDescuentoFactura/'+id);
+  const request=(await ref.get()).data();
+  assert.equal(request.cambios[0].quantity,2);
+  assert.deepEqual(request.cambios.map(row=>row.requestedPrice),[550]);
+  assert.equal(P.requiresNewApproval({...request,version:1,venta:sale}),false);
+  await ref.update({version:1});
+  await assert.rejects(reviewer.decide(id,true,'Autorizado',signature),/nueva solicitud/);
+  await ref.update({version:2});
+  await reviewer.decide(id,true,'Autorizado',signature);
+  await assert.rejects(seller.consume(id,P.signature({...increased,shipping:5})),/cambió/);
+  await seller.consume(id,signature);
+  await assert.rejects(seller.consume(id,signature),/vigente/);
+});
 
 test('un vendedor no duplica solicitudes pendientes para el mismo cliente y solo ve las propias',async()=>{const c=setup();const id=await c.seller.request(c.sale,'Promoción','Juan');await assert.rejects(c.seller.request({...c.sale,shipping:10},'Otra','Juan'),/pendiente para este cliente/);const otherId=await c.other.request(c.sale,'Otra persona','Juan');assert.notEqual(id,otherId);const mine=await c.seller.listMine();assert.deepEqual(mine.docs.map(doc=>doc.id),[id]);});
 

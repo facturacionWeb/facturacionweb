@@ -111,7 +111,8 @@
         imei: String(item.imei), imeiDocId: id, quantity, price, discount,
         total: money(quantity * price * (1 - discount / 100)),
         costo_compra: money(item.costo_compra || 0), proveedorId: item.proveedorId || null,
-        imeiDocData: item.imeiDocData || {}
+        imeiDocData: item.imeiDocData || {},
+        ...(item.precioLista != null ? { precioLista: money(item.precioLista) } : {})
       };
     });
     const shipping = money(input.shipping);
@@ -126,8 +127,8 @@
   }
   function signature(input) {
     const normalized = sale(input);
-    // Inventory metadata is not an editable term of the sale. Explicit keys give stable comparison.
-    normalized.items = normalized.items.map(({ imeiDocData, ...item }) => item);
+    // Preserve the existing signature. It already includes the agreed sale price.
+    normalized.items = normalized.items.map(({ imeiDocData, precioLista, ...item }) => item);
     return JSON.stringify(normalized);
   }
   function assertApproval(request, draft, username, now = new Date()) {
